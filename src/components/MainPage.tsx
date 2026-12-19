@@ -502,7 +502,17 @@ export default function MainPage({ user, sessionToken, onUserChange }: MainPageP
     return () => {
       cancelled = true;
     };
-  }, [activeRoomId, sessionToken]);
+  }, [activeRoomId, sessionToken, user.username, user.avatar]);
+
+  useEffect(() => {
+    setRoomMembers((prev) =>
+      prev.map((member) =>
+        member.userId === user.id
+          ? { ...member, username: user.username, avatar: user.avatar }
+          : member,
+      ),
+    );
+  }, [user.id, user.username, user.avatar]);
 
   const activeRoom = rooms.find((room) => room.id === activeRoomId) ?? null;
 
