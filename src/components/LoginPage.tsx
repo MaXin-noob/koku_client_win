@@ -323,19 +323,24 @@ export default function LoginPage({ onAuthenticated }: Props) {
                 <div className="login-field">
                   <Input
                     id="login-email"
+                    composition
                     size="large"
                     style={inputStyle}
                     prefix={<IconMail />}
                     placeholder="请输入邮箱"
                     value={loginEmail}
                     onChange={setLoginEmail}
-                    onEnterPress={submitLogin}
+                    onEnterPress={(e) => {
+                      if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                      void submitLogin();
+                    }}
                     disabled={loginBusy}
                   />
                 </div>
                 <div className="login-field">
                   <Input
                     id="login-password"
+                    composition
                     size="large"
                     style={inputStyle}
                     prefix={<IconLock />}
@@ -343,7 +348,10 @@ export default function LoginPage({ onAuthenticated }: Props) {
                     placeholder="请输入密码"
                     value={loginPassword}
                     onChange={setLoginPassword}
-                    onEnterPress={submitLogin}
+                    onEnterPress={(e) => {
+                      if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                      void submitLogin();
+                    }}
                     onFocus={() => setHiding(true)}
                     onBlur={() => setHiding(false)}
                     disabled={loginBusy}
@@ -387,13 +395,17 @@ export default function LoginPage({ onAuthenticated }: Props) {
                 <div className="login-field">
                   <Input
                     id="register-email"
+                    composition
                     size="large"
                     style={inputStyle}
                     prefix={<IconMail />}
                     placeholder="请输入邮箱"
                     value={regEmail}
                     onChange={setRegEmail}
-                    onEnterPress={submitRegister}
+                    onEnterPress={(e) => {
+                      if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                      void submitRegister();
+                    }}
                     disabled={registerBusy}
                   />
                 </div>
@@ -401,13 +413,17 @@ export default function LoginPage({ onAuthenticated }: Props) {
                   <div className="login-code-row">
                     <Input
                       id="register-email-code"
+                      composition
                       size="large"
                       style={inputStyle}
                       prefix={<IconMail />}
                       placeholder="请输入邮箱验证码"
                       value={regEmailCode}
                       onChange={setRegEmailCode}
-                      onEnterPress={submitRegister}
+                      onEnterPress={(e) => {
+                      if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                      void submitRegister();
+                    }}
                       disabled={registerBusy}
                     />
                     <Button
@@ -423,6 +439,7 @@ export default function LoginPage({ onAuthenticated }: Props) {
                 <div className="login-field">
                   <Input
                     id="register-password"
+                    composition
                     size="large"
                     style={inputStyle}
                     prefix={<IconLock />}
@@ -430,7 +447,10 @@ export default function LoginPage({ onAuthenticated }: Props) {
                     placeholder="请输入密码（8–128 位）"
                     value={regPassword}
                     onChange={setRegPassword}
-                    onEnterPress={submitRegister}
+                    onEnterPress={(e) => {
+                      if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                      void submitRegister();
+                    }}
                     onFocus={() => setHiding(true)}
                     onBlur={() => setHiding(false)}
                     disabled={registerBusy}
@@ -442,6 +462,7 @@ export default function LoginPage({ onAuthenticated }: Props) {
                 <div className="login-field">
                   <Input
                     id="register-password2"
+                    composition
                     size="large"
                     style={inputStyle}
                     prefix={<IconLock />}
@@ -449,7 +470,10 @@ export default function LoginPage({ onAuthenticated }: Props) {
                     placeholder="请再次输入密码"
                     value={regPassword2}
                     onChange={setRegPassword2}
-                    onEnterPress={submitRegister}
+                    onEnterPress={(e) => {
+                      if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                      void submitRegister();
+                    }}
                     onFocus={() => setHiding(true)}
                     onBlur={() => setHiding(false)}
                     disabled={registerBusy}

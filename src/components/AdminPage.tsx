@@ -10,6 +10,7 @@ import {
   listAdminUsers,
   reorderAdminChannels,
   setUserAdmin,
+  setUserTag,
   updateAdminChannel,
   updateServerAnnouncement,
   updateServerName,
@@ -58,6 +59,9 @@ export default function AdminPage({
   const [usersLoading, setUsersLoading] = useState(true);
   const [usersError, setUsersError] = useState('');
   const [togglingId, setTogglingId] = useState<number | null>(null);
+  const [tagEditingId, setTagEditingId] = useState<number | null>(null);
+  const [tagDraft, setTagDraft] = useState('');
+  const [tagSavingId, setTagSavingId] = useState<number | null>(null);
 
   const [announcement, setAnnouncement] = useState('');
   const [serverName, setServerName] = useState('KUKO');
@@ -316,6 +320,20 @@ export default function AdminPage({
     }
   };
 
+  const handleSaveTag = async (target: KukoUser) => {
+    setTagSavingId(target.id);
+    try {
+      await setUserTag(sessionToken, target.id, tagDraft.trim());
+      Toast.success('已更新用户标签');
+      setTagEditingId(null);
+      await loadUsers();
+    } catch (error) {
+      Toast.error(friendlyError(error));
+    } finally {
+      setTagSavingId(null);
+    }
+  };
+
   return (
     <div className="mp-shell ad-page-shell">
       <div className="ad-page">
@@ -344,7 +362,7 @@ export default function AdminPage({
             className={`ad-tab${tab === 'users' ? ' is-active' : ''}`}
             onClick={() => setTab('users')}
           >
-            权限管理
+            用户管理
           </button>
           <button
             type="button"
@@ -366,7 +384,11 @@ export default function AdminPage({
                 value={newChannelName}
                 onChange={setNewChannelName}
                 maxLength={64}
-                onEnterPress={() => void handleCreate()}
+                composition
+                onEnterPress={(e) => {
+                  if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                  void handleCreate();
+                }}
               />
               <Button theme="solid" type="primary" loading={creating} onClick={() => void handleCreate()}>
                 新建频道
@@ -406,7 +428,11 @@ export default function AdminPage({
                             value={editingName}
                             onChange={setEditingName}
                             size="small"
-                            onEnterPress={() => void handleRename()}
+                            composition
+                            onEnterPress={(e) => {
+                              if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                              void handleRename();
+                            }}
                           />
                         ) : (
                           channel.name
@@ -476,7 +502,7 @@ export default function AdminPage({
             )}
           </section>
         ) : tab === 'users' ? (
-          <section className="ad-panel" aria-label="权限管理">
+          <section className="ad-panel" aria-label="用户管理">
             <div className="ad-toolbar">
               <span className="ad-hint">共 {users.length} 位用户</span>
               <Button
@@ -500,6 +526,7 @@ export default function AdminPage({
                   <tr>
                     <th>邮箱</th>
                     <th>用户名</th>
+                    <th>用户标签</th>
                     <th>是否管理员</th>
                     <th className="ad-col-actions">操作</th>
                   </tr>
@@ -509,6 +536,58 @@ export default function AdminPage({
                     <tr key={item.id}>
                       <td>{item.email}</td>
                       <td>{item.username || '—'}</td>
+                      <td>
+                        {tagEditingId === item.id ? (
+                          <div className="ad-tag-editor">
+                            <Input
+                              size="small"
+                              value={tagDraft}
+                              onChange={setTagDraft}
+                              maxLength={30}
+                              composition
+                              getValueLength={(v) => Array.from(v).length}
+                              placeholder="输入用户标签"
+                              aria-label="用户标签"
+                              onEnterPress={(e) => {
+                                if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                                void handleSaveTag(item);
+                              }}
+                            />
+                            <Button
+                              size="small"
+                              theme="solid"
+                              type="primary"
+                              loading={tagSavingId === item.id}
+                              onClick={() => void handleSaveTag(item)}
+                            >
+                              保存
+                            </Button>
+                            <Button
+                              size="small"
+                              theme="borderless"
+                              type="tertiary"
+                              onClick={() => setTagEditingId(null)}
+                            >
+                              取消
+                            </Button>
+                          </div>
+                        ) : (
+                          <div className="ad-tag-view">
+                            <span className="ad-tag-text">{item.tag?.trim() || '—'}</span>
+                            <Button
+                              size="small"
+                              theme="borderless"
+                              type="tertiary"
+                              onClick={() => {
+                                setTagEditingId(item.id);
+                                setTagDraft(item.tag ?? '');
+                              }}
+                            >
+                              编辑
+                            </Button>
+                          </div>
+                        )}
+                      </td>
                       <td>
                         <Tag color={item.isAdmin ? 'green' : 'grey'} size="small" type="light">
                           {item.isAdmin ? '管理员' : '普通用户'}
@@ -548,6 +627,7 @@ export default function AdminPage({
                     value={serverName}
                     onChange={setServerName}
                     maxLength={30}
+                    composition
                   />
                 </label>
                 <div className="ad-announcement-meta">
@@ -557,6 +637,7 @@ export default function AdminPage({
                 <TextArea
                   className="ad-announcement-input"
                   aria-label="服务器公告"
+                  composition
                   placeholder="输入服务器公告（最多 200 字，支持 Markdown 语法）"
                   value={announcement}
                   onChange={setAnnouncement}
@@ -609,6 +690,7 @@ export default function AdminPage({
               value={settingsName}
               onChange={setSettingsName}
               maxLength={64}
+              composition
               placeholder="请输入频道名称"
             />
           </label>
@@ -618,6 +700,7 @@ export default function AdminPage({
               aria-label="频道图标"
               value={settingsIcon}
               onChange={setSettingsIcon}
+              composition
               placeholder="emoji 或图片 URL（留空为无）"
             />
             <div className="ad-channel-icon-upload">
@@ -643,6 +726,7 @@ export default function AdminPage({
             <span className="ad-channel-label">频道介绍</span>
             <TextArea
               aria-label="频道介绍"
+              composition
               value={settingsDescription}
               onChange={setSettingsDescription}
               placeholder="请输入频道介绍（最多 200 字，支持 Markdown 语法）"

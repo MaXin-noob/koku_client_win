@@ -218,12 +218,16 @@ export default function UserSettingsPage({
             <div className="us-row">
               <Input
                 aria-label="用户名"
+                composition
                 value={username}
                 onChange={(value) => setUsername(value)}
                 placeholder="输入新的用户名"
                 maxLength={32}
                 showClear
-                onEnterPress={saveUsername}
+                onEnterPress={(e) => {
+                  if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                  void saveUsername();
+                }}
               />
               <Button
                 theme="solid"
@@ -240,7 +244,7 @@ export default function UserSettingsPage({
 
           <section className="us-section">
             <h3 className="us-section-title">邮箱</h3>
-            <Input aria-label="邮箱" value={user.email} disabled />
+            <Input aria-label="邮箱" value={user.email} disabled composition />
             <p className="us-desc">邮箱不可修改。</p>
           </section>
 
@@ -249,6 +253,7 @@ export default function UserSettingsPage({
             <div className="us-password-fields">
               <Input
                 aria-label="当前密码"
+                composition
                 type="password"
                 value={currentPassword}
                 onChange={setCurrentPassword}
@@ -257,6 +262,7 @@ export default function UserSettingsPage({
               />
               <Input
                 aria-label="新密码"
+                composition
                 type="password"
                 value={newPassword}
                 onChange={setNewPassword}
@@ -265,6 +271,7 @@ export default function UserSettingsPage({
               />
               <Input
                 aria-label="确认新密码"
+                composition
                 type="password"
                 value={confirmPassword}
                 onChange={setConfirmPassword}

@@ -1,4 +1,4 @@
-/* 管理后台：频道管理 / 权限管理 */
+/* 管理后台：频道管理 / 用户管理 */
 
 .ad-page {
   flex: 1 1 auto;
@@ -209,4 +209,30 @@
 
 .ad-channel-icon-file {
   display: none;
+}
+
+.ad-tag-editor {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 220px;
+}
+
+.ad-tag-editor .semi-input-wrapper {
+  flex: 1 1 120px;
+  width: 120px;
+}
+
+.ad-tag-view {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.ad-tag-text {
+  max-width: 120px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--mp-text-2);
 }

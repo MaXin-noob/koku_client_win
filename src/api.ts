@@ -10,6 +10,7 @@ export interface KukoUser {
   status: string;
   createdAt: number;
   isAdmin?: boolean;
+  tag?: string;
 }
 
 export interface LoginResponse {
@@ -77,6 +78,7 @@ export interface RoomMember {
   joinedAt: number;
   roles?: Array<{ id: number; name: string; priority: number }>;
   permissions?: string[];
+  tag?: string;
 }
 
 export interface ChatMessage {
@@ -383,6 +385,14 @@ export function setUserAdmin(sessionToken: string, userId: number, isAdmin: bool
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${sessionToken}` },
     body: JSON.stringify({ isAdmin }),
+  });
+}
+
+export function setUserTag(sessionToken: string, userId: number, tag: string): Promise<{ user: KukoUser }> {
+  return request<{ user: KukoUser }>(`/api/admin/users/${userId}/tag`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${sessionToken}` },
+    body: JSON.stringify({ tag }),
   });
 }
 

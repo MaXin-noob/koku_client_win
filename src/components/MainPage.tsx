@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Avatar, Button, Collapse, Empty, List, Modal, Spin, TextArea, Toast, Typography } from '@douyinfe/semi-ui';
+import { Avatar, Button, Collapse, Empty, List, Modal, Popover, Spin, TextArea, Toast, Typography } from '@douyinfe/semi-ui';
 import {
   IconChevronDown,
   IconChevronRight,
@@ -8,6 +8,7 @@ import {
   IconImage,
   IconMicrophone,
   IconMicrophoneOff,
+  IconMuteStroked,
   IconMore,
   IconPaperclip,
   IconPlus,
@@ -38,6 +39,7 @@ import {
 import AdminPage from './AdminPage';
 import UserSettingsPage from './UserSettingsPage';
 import VolumePopover from './VolumePopover';
+import UserCard from './UserCard';
 import MarkdownText from './MarkdownText';
 import { RtcVoiceSession, rtcErrorMessage, type RtcVoiceGateMode, type RtcVoiceStats } from '../rtcVoice';
 import {
@@ -82,6 +84,23 @@ function readStoredFlag(key: string, fallback: boolean): boolean {
     return raw === null ? fallback : raw === '1';
   } catch {
     return fallback;
+  }
+}
+
+function readMemberVolumes(): Record<string, number> {
+  try {
+    const raw = localStorage.getItem('kuko.memberVolumes');
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Record<string, unknown> | null;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    const volumes: Record<string, number> = {};
+    for (const [key, value] of Object.entries(parsed)) {
+      const numeric = Number(value);
+      if (Number.isFinite(numeric)) volumes[key] = Math.min(2, Math.max(0, numeric));
+    }
+    return volumes;
+  } catch {
+    return {};
   }
 }
 
@@ -145,9 +164,10 @@ export default function MainPage({ user, sessionToken, onUserChange }: MainPageP
   const [micGain, setMicGain] = useState(() => readStoredNumber('kuko.micGain', 1));
   const [outputGain, setOutputGain] = useState(() => readStoredNumber('kuko.outputGain', 1));
   const [outputMuted, setOutputMuted] = useState(() => readStoredFlag('kuko.outputMuted', false));
+  const [memberVolumes, setMemberVolumes] = useState<Record<string, number>>(() => readMemberVolumes());
   const [voiceSettings, setVoiceSettings] = useState<VoiceSettings>(() => readVoiceSettings());
-  const [voiceConnected, setVoiceConnected] = useState(false);
-  const [voiceError, setVoiceError] = useState<string | null>(null);
+  const [, setVoiceConnected] = useState(false);
+  const [, setVoiceError] = useState<string | null>(null);
   const [voiceStats, setVoiceStats] = useState<RtcVoiceStats | null>(null);
   const [vadSpeaking, setVadSpeaking] = useState(false);
   const [pttHeld, setPttHeld] = useState(false);
@@ -177,6 +197,14 @@ export default function MainPage({ user, sessionToken, onUserChange }: MainPageP
   }, [micOn, micGain, outputGain, outputMuted]);
 
   useEffect(() => {
+    try {
+      localStorage.setItem('kuko.memberVolumes', JSON.stringify(memberVolumes));
+    } catch {
+      // 本地存储不可用时忽略
+    }
+  }, [memberVolumes]);
+
+  useEffect(() => {
     const sync = () => setVoiceSettings(readVoiceSettings());
     window.addEventListener(VOICE_SETTINGS_EVENT, sync);
     return () => window.removeEventListener(VOICE_SETTINGS_EVENT, sync);
@@ -202,6 +230,12 @@ export default function MainPage({ user, sessionToken, onUserChange }: MainPageP
       (stats) => setVoiceStats(stats),
     );
     voiceSessionRef.current = session;
+    const initialVolumes: Record<string, number> = {};
+    for (const [key, gain] of Object.entries(memberVolumes)) initialVolumes[`u_${key}`] = gain;
+    for (const member of roomMembers) {
+      initialVolumes[`u_${member.userId}`] = memberVolumes[String(member.userId)] ?? 1;
+    }
+    session.setUserVolumes(initialVolumes);
     let cancelled = false;
     setVoiceConnected(false);
     setVoiceError(null);
@@ -321,6 +355,17 @@ export default function MainPage({ user, sessionToken, onUserChange }: MainPageP
     voiceSessionRef.current?.setOutputGain(outputGain);
     voiceSessionRef.current?.setOutputMuted(outputMuted);
   }, [outputGain, outputMuted]);
+
+  useEffect(() => {
+    const session = voiceSessionRef.current;
+    if (!session) return;
+    const volumes: Record<string, number> = {};
+    for (const [key, gain] of Object.entries(memberVolumes)) volumes[`u_${key}`] = gain;
+    for (const member of roomMembers) {
+      volumes[`u_${member.userId}`] = memberVolumes[String(member.userId)] ?? 1;
+    }
+    session.setUserVolumes(volumes);
+  }, [roomMembers, memberVolumes]);
 
   useEffect(() => {
     void voiceSessionRef.current?.setDevices(voiceSettings.micDeviceId, voiceSettings.speakerDeviceId);
@@ -792,42 +837,63 @@ export default function MainPage({ user, sessionToken, onUserChange }: MainPageP
                                 <div className="mp-member-state">暂无成员</div>
                               ) : (
                                 roomMembers.map((member, index) => (
-                                  <div
-                                    className={`mp-member-row${member.userId === user.id ? ' is-me' : ''}`}
+                                  <Popover
                                     key={member.userId}
+                                    trigger="hover"
+                                    position="right"
+                                    showArrow
+                                    content={
+                                      <UserCard
+                                        member={member}
+                                        channelName={activeRoom?.name ?? ''}
+                                        isMe={member.userId === user.id}
+                                        volume={memberVolumes[String(member.userId)] ?? 1}
+                                        onVolume={(v) => {
+                                          setMemberVolumes((prev) => ({
+                                            ...prev,
+                                            [String(member.userId)]: v,
+                                          }));
+                                          voiceSessionRef.current?.setUserVolume(`u_${member.userId}`, v);
+                                        }}
+                                      />
+                                    }
                                   >
-                                    <Avatar
-                                      size="extra-extra-small"
-                                      src={member.avatar || undefined}
-                                      style={{ background: avatarBackground(index) }}
-                                      className="mp-member-avatar"
+                                    <div
+                                      className={`mp-member-row${member.userId === user.id ? ' is-me' : ''}`}
                                     >
-                                      {initialOf(member.username)}
-                                    </Avatar>
-                                    <span className="mp-member-name">
-                                      {member.username}
-                                    </span>
-                                    {speakingUserIds.has(`u_${member.userId}`) && (
-                                      <span
-                                        className="mp-speaking-dot"
-                                        title="正在说话"
-                                        aria-label="正在说话"
-                                      />
-                                    )}
-                                    {member.userId === user.id && (
-                                      <Button
-                                        className="mp-member-leave"
-                                        aria-label="离开频道"
-                                        title="离开频道"
-                                        theme="borderless"
-                                        type="tertiary"
-                                        icon={<IconExit size="small" />}
-                                        loading={leavingRoomId === activeRoomId}
-                                        disabled={leavingRoomId === activeRoomId}
-                                        onClick={() => void handleLeaveRoom()}
-                                      />
-                                    )}
-                                  </div>
+                                      <Avatar
+                                        size="extra-extra-small"
+                                        src={member.avatar || undefined}
+                                        style={{ background: avatarBackground(index) }}
+                                        className="mp-member-avatar"
+                                      >
+                                        {initialOf(member.username)}
+                                      </Avatar>
+                                      <span className="mp-member-name">
+                                        {member.username}
+                                      </span>
+                                      {speakingUserIds.has(`u_${member.userId}`) && (
+                                        <span
+                                          className="mp-speaking-dot"
+                                          title="正在说话"
+                                          aria-label="正在说话"
+                                        />
+                                      )}
+                                      {member.userId === user.id && (
+                                        <Button
+                                          className="mp-member-leave"
+                                          aria-label="离开频道"
+                                          title="离开频道"
+                                          theme="borderless"
+                                          type="tertiary"
+                                          icon={<IconExit size="small" />}
+                                          loading={leavingRoomId === activeRoomId}
+                                          disabled={leavingRoomId === activeRoomId}
+                                          onClick={() => void handleLeaveRoom()}
+                                        />
+                                      )}
+                                    </div>
+                                  </Popover>
                                 ))
                               )}
                             </div>
@@ -865,7 +931,7 @@ export default function MainPage({ user, sessionToken, onUserChange }: MainPageP
                 trigger="hover"
               >
                 <Button
-                  className={`mp-side-voice-btn${effectiveMicOn && micGain > 0 ? ' is-on' : ''}`}
+                  className={`mp-side-voice-btn${effectiveMicOn && micGain > 0 ? ' is-on' : ' is-off'}`}
                   theme="borderless"
                   type="tertiary"
                   icon={effectiveMicOn && micGain > 0 ? <IconMicrophone /> : <IconMicrophoneOff />}
@@ -904,10 +970,10 @@ export default function MainPage({ user, sessionToken, onUserChange }: MainPageP
                 trigger="hover"
               >
                 <Button
-                  className={`mp-side-voice-btn${outputMuted || outputGain === 0 ? '' : ' is-on'}`}
+                  className={`mp-side-voice-btn${outputMuted || outputGain === 0 ? ' is-off' : ' is-on'}`}
                   theme="borderless"
                   type="tertiary"
-                  icon={<IconVolume2 />}
+                  icon={outputMuted || outputGain === 0 ? <IconMuteStroked /> : <IconVolume2 />}
                   aria-label="扬声器音量"
                   aria-pressed={outputMuted || outputGain === 0}
                   onClick={() => {
@@ -989,13 +1055,14 @@ export default function MainPage({ user, sessionToken, onUserChange }: MainPageP
                 <TextArea
                   className="mp-composer-input"
                   borderless
+                  composition
                   rows={1}
                   autosize={{ minRows: 1, maxRows: 8 }}
                   placeholder={activeRoom ? `给 #${activeRoom.name} 发消息…` : '选择频道后即可发消息'}
                   value={composerText}
                   onChange={setComposerText}
                   onKeyDown={(event) => {
-                    if (event.nativeEvent.isComposing) return;
+                    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
                     if (event.key === 'Enter' && !event.shiftKey) {
                       event.preventDefault();
                       void handleSendMessage();
@@ -1109,22 +1176,6 @@ export default function MainPage({ user, sessionToken, onUserChange }: MainPageP
             </div>
           </section>
 
-          <section className="mp-info-section">
-            <div className="mp-info-label">语音服务</div>
-            <div className="mp-service-row">
-              <span className="mp-service-avatar">V</span>
-              <span className="mp-service-name">Volcengine RTC</span>
-              <span className="mp-service-status">
-                {activeRoomId ? (voiceConnected ? '已连接' : '连接中…') : '未连接'}
-              </span>
-            </div>
-            {voiceError && <div className="mp-service-error">{voiceError}</div>}
-            <div className="mp-service-row is-dim">
-              <span className="mp-service-avatar">T</span>
-              <span className="mp-service-name">TeamSpeak 适配</span>
-              <span className="mp-service-status">后续支持</span>
-            </div>
-          </section>
         </aside>
       </div>
 

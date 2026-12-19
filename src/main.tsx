@@ -6,6 +6,15 @@ import "./styles.css";
 import App from "./App";
 import "./button-semi-overrides.css";
 
+// 全局禁用客户端右键菜单；capture 阶段处理，不影响左键、拖选和键盘复制粘贴。
+window.addEventListener(
+  "contextmenu",
+  (event) => {
+    event.preventDefault();
+  },
+  true,
+);
+
 ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
   <React.StrictMode>
     <App />

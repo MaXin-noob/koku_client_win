@@ -60,6 +60,7 @@ export class RtcVoiceSession {
   private engine: IRTCEngine | null = null;
   private options: RtcVoiceJoinOptions | null = null;
   private readonly remoteUserIds = new Set<string>();
+  private readonly userVolumes = new Map<string, number>();
   private micPublished = false;
   private audioCaptureStarted = false;
   private gateMode: RtcVoiceGateMode = 'normal';
@@ -257,10 +258,31 @@ export class RtcVoiceSession {
 
   private applyPlaybackVolume(): void {
     if (!this.engine || !this.options) return;
-    const volume = this.options.outputMuted ? 0 : Math.round(this.options.outputGain * 100);
+    const base = this.options.outputMuted ? 0 : Math.round(this.options.outputGain * 100);
     for (const userId of this.remoteUserIds) {
+      const volume = Math.min(400, Math.round(base * (this.userVolumes.get(userId) ?? 1)));
       this.engine.setPlaybackVolume(userId, StreamIndex.STREAM_INDEX_MAIN, volume);
     }
+  }
+
+  /** 按 RTC userId 设置个人音量倍率（0–2，0 = 单独静音）。未在房间内也会先记住。 */
+  setUserVolume(userId: string, gain: number): void {
+    if (!Number.isFinite(gain)) return;
+    const next = Math.min(2, Math.max(0, gain));
+    if (next === 1) this.userVolumes.delete(userId);
+    else this.userVolumes.set(userId, next);
+    this.applyPlaybackVolume();
+  }
+
+  /** 用完整的 RTC userId → 音量倍率映射替换逐用户音量。 */
+  setUserVolumes(volumes: Record<string, number>): void {
+    this.userVolumes.clear();
+    for (const [userId, gain] of Object.entries(volumes)) {
+      if (!Number.isFinite(gain)) continue;
+      const next = Math.min(2, Math.max(0, gain));
+      if (next !== 1) this.userVolumes.set(userId, next);
+    }
+    this.applyPlaybackVolume();
   }
 
   async join(options: RtcVoiceJoinOptions): Promise<void> {
