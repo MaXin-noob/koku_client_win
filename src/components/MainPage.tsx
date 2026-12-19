@@ -1,0 +1,1030 @@
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Avatar, Button, Collapse, Empty, List, Modal, Spin, TextArea, Toast, Typography } from '@douyinfe/semi-ui';
+import {
+  IconChevronDown,
+  IconChevronRight,
+  IconEmoji,
+  IconExit,
+  IconImage,
+  IconMicrophone,
+  IconMicrophoneOff,
+  IconMore,
+  IconPaperclip,
+  IconPlus,
+  IconSetting,
+  IconSignal,
+  IconUserGroup,
+  IconVolume2,
+} from '@douyinfe/semi-icons';
+import './main-page.css';
+import {
+  friendlyError,
+  getRtcToken,
+  getServerSettings,
+  joinRoom,
+  leaveRoom,
+  leaveRoomPresence,
+  listRoomMessages,
+  listRoomMembers,
+  listRooms,
+  presenceWebSocketUrl,
+  sendRoomMessage,
+  touchRoomPresence,
+  type ChatMessage,
+  type KukoUser,
+  type RoomListItem,
+  type RoomMember,
+} from '../api';
+import AdminPage from './AdminPage';
+import UserSettingsPage from './UserSettingsPage';
+import VolumePopover from './VolumePopover';
+import MarkdownText from './MarkdownText';
+import { RtcVoiceSession, rtcErrorMessage, type RtcVoiceStats } from '../rtcVoice';
+import { readVoiceSettings, VOICE_SETTINGS_EVENT, type VoiceSettings } from '../voiceSettings';
+
+const AVATAR_BACKGROUNDS = [
+  'linear-gradient(135deg, #e6f3ff 0%, #8eb8ef 100%)',
+  'linear-gradient(135deg, #e8e4f5 0%, #8c88c7 100%)',
+  'linear-gradient(135deg, #fcebd5 0%, #e3b45c 100%)',
+  'linear-gradient(135deg, #f7cf9d 0%, #8a6b58 100%)',
+  'linear-gradient(135deg, #efe8d8 0%, #d5b48f 100%)',
+  'linear-gradient(135deg, #d9f1ff 0%, #70b8e9 100%)',
+];
+
+function initialOf(name: string) {
+  return Array.from(name)[0]?.toUpperCase() ?? '?';
+}
+
+function avatarBackground(index: number) {
+  return AVATAR_BACKGROUNDS[index % AVATAR_BACKGROUNDS.length];
+}
+
+function readStoredNumber(key: string, fallback: number): number {
+  try {
+    const raw = localStorage.getItem(key);
+    if (raw === null) return fallback;
+    const value = Number(raw);
+    return Number.isFinite(value) ? Math.min(2, Math.max(0, value)) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function readStoredFlag(key: string, fallback: boolean): boolean {
+  try {
+    const raw = localStorage.getItem(key);
+    return raw === null ? fallback : raw === '1';
+  } catch {
+    return fallback;
+  }
+}
+
+function formatMessageTime(createdAt: number) {
+  const date = new Date(createdAt * 1000);
+  return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
+}
+
+function isImageRoomIcon(icon: string) {
+  return /^https?:\/\//i.test(icon) || /^data:image\//i.test(icon);
+}
+
+function RoomIcon({ icon, className }: { icon?: string; className?: string }) {
+  const value = icon?.trim();
+  if (!value) return null;
+  if (isImageRoomIcon(value)) {
+    return <img className={className} src={value} alt="" />;
+  }
+  return <span className={className}>{value}</span>;
+}
+
+function SignalBars() {
+  return (
+    <span className="mp-signal" aria-hidden="true">
+      <i />
+      <i />
+      <i />
+      <i />
+    </span>
+  );
+}
+
+interface MainPageProps {
+  user: KukoUser;
+  sessionToken: string;
+  onUserChange: (user: KukoUser) => void;
+}
+
+export default function MainPage({ user, sessionToken, onUserChange }: MainPageProps) {
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [adminOpen, setAdminOpen] = useState(false);
+  const [rooms, setRooms] = useState<RoomListItem[]>([]);
+  const [roomTotal, setRoomTotal] = useState(0);
+  const [roomsLoading, setRoomsLoading] = useState(true);
+  const [roomsError, setRoomsError] = useState<string | null>(null);
+  const [activeRoomId, setActiveRoomId] = useState<string | null>(null);
+  const [enteringRoomId, setEnteringRoomId] = useState<string | null>(null);
+  const [leavingRoomId, setLeavingRoomId] = useState<string | null>(null);
+  const [roomMembers, setRoomMembers] = useState<RoomMember[]>([]);
+  const [roomMembersLoading, setRoomMembersLoading] = useState(false);
+  const [announcement, setAnnouncement] = useState('游戏同好交流群');
+  const [serverName, setServerName] = useState('KUKO');
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [messagesLoading, setMessagesLoading] = useState(false);
+  const [messagesError, setMessagesError] = useState<string | null>(null);
+  const [messagesHasMore, setMessagesHasMore] = useState(false);
+  const [loadingEarlier, setLoadingEarlier] = useState(false);
+  const [composerText, setComposerText] = useState('');
+  const [sendingMessage, setSendingMessage] = useState(false);
+  const [micOn, setMicOn] = useState(() => readStoredFlag('kuko.micOn', true));
+  const [micGain, setMicGain] = useState(() => readStoredNumber('kuko.micGain', 1));
+  const [outputGain, setOutputGain] = useState(() => readStoredNumber('kuko.outputGain', 1));
+  const [outputMuted, setOutputMuted] = useState(() => readStoredFlag('kuko.outputMuted', false));
+  const [voiceSettings, setVoiceSettings] = useState<VoiceSettings>(() => readVoiceSettings());
+  const [voiceConnected, setVoiceConnected] = useState(false);
+  const [voiceError, setVoiceError] = useState<string | null>(null);
+  const [voiceStats, setVoiceStats] = useState<RtcVoiceStats | null>(null);
+  const voiceSessionRef = useRef<RtcVoiceSession | null>(null);
+  const messagesRef = useRef<HTMLDivElement | null>(null);
+  const scrollAnchorRef = useRef<'bottom' | { height: number; top: number } | null>(null);
+  const presenceCountsRef = useRef<Record<string, number>>({});
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('kuko.micOn', micOn ? '1' : '0');
+      localStorage.setItem('kuko.micGain', String(micGain));
+      localStorage.setItem('kuko.outputGain', String(outputGain));
+      localStorage.setItem('kuko.outputMuted', outputMuted ? '1' : '0');
+    } catch {
+      // 本地存储不可用时忽略
+    }
+  }, [micOn, micGain, outputGain, outputMuted]);
+
+  useEffect(() => {
+    const sync = () => setVoiceSettings(readVoiceSettings());
+    window.addEventListener(VOICE_SETTINGS_EVENT, sync);
+    return () => window.removeEventListener(VOICE_SETTINGS_EVENT, sync);
+  }, []);
+
+  useEffect(() => {
+    if (!activeRoomId) {
+      setVoiceConnected(false);
+      setVoiceError(null);
+      setVoiceStats(null);
+      return;
+    }
+    const session = new RtcVoiceSession(
+      (message) => setVoiceError(message),
+      (stats) => setVoiceStats(stats),
+    );
+    voiceSessionRef.current = session;
+    let cancelled = false;
+    setVoiceConnected(false);
+    setVoiceError(null);
+    setVoiceStats(null);
+
+    void (async () => {
+      try {
+        const rtc = await getRtcToken(sessionToken, activeRoomId);
+        if (cancelled) return;
+        await session.join({
+          appId: rtc.appId,
+          token: rtc.token,
+          roomId: rtc.roomId,
+          userId: rtc.userId,
+          canPublish: Boolean(rtc.capabilities?.canPublish),
+          canSubscribe: Boolean(rtc.capabilities?.canSubscribe),
+          micOn,
+          micGain,
+          outputGain,
+          outputMuted,
+          micDeviceId: voiceSettings.micDeviceId,
+          speakerDeviceId: voiceSettings.speakerDeviceId,
+        });
+        if (cancelled) return;
+        setVoiceConnected(true);
+      } catch (error) {
+        if (cancelled) return;
+        void session.leave();
+        if (voiceSessionRef.current === session) voiceSessionRef.current = null;
+        console.error('语音连接失败：', error);
+        setVoiceConnected(false);
+        setVoiceStats(null);
+        const message = rtcErrorMessage(error);
+        setVoiceError(message);
+        Toast.error(message);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+      voiceSessionRef.current = null;
+      setVoiceConnected(false);
+      setVoiceStats(null);
+      void session.leave();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeRoomId, sessionToken]);
+
+  useEffect(() => {
+    const session = voiceSessionRef.current;
+    if (!session) return;
+    void session.setMic(micOn).catch((error) => {
+      console.error('切换麦克风失败：', error);
+      const message = rtcErrorMessage(error);
+      setVoiceConnected(false);
+      setVoiceStats(null);
+      setVoiceError(message);
+      Toast.error(message);
+    });
+  }, [micOn]);
+
+  useEffect(() => {
+    voiceSessionRef.current?.setMicGain(micGain);
+  }, [micGain]);
+
+  useEffect(() => {
+    voiceSessionRef.current?.setOutputGain(outputGain);
+    voiceSessionRef.current?.setOutputMuted(outputMuted);
+  }, [outputGain, outputMuted]);
+
+  useEffect(() => {
+    void voiceSessionRef.current?.setDevices(voiceSettings.micDeviceId, voiceSettings.speakerDeviceId);
+  }, [voiceSettings.micDeviceId, voiceSettings.speakerDeviceId]);
+
+  const mergePresenceCounts = (items: RoomListItem[]): RoomListItem[] =>
+    items.map((room) => {
+      const count = presenceCountsRef.current[room.id];
+      return count === undefined ? room : { ...room, onlineCount: count };
+    });
+
+  const loadRooms = async () => {
+    setRoomsLoading(true);
+    setRoomsError(null);
+    try {
+      const data = await listRooms(sessionToken);
+      const items = mergePresenceCounts(data.items ?? []);
+      setRooms(items);
+      setRoomTotal(data.total ?? 0);
+    } catch (error) {
+      setRooms([]);
+      setRoomTotal(0);
+      setRoomsError(friendlyError(error));
+    } finally {
+      setRoomsLoading(false);
+    }
+  };
+
+  const refreshRooms = async () => {
+    try {
+      const data = await listRooms(sessionToken);
+      setRooms(mergePresenceCounts(data.items ?? []));
+      setRoomTotal(data.total ?? 0);
+    } catch {
+      // 静默刷新失败不影响当前界面
+    }
+  };
+
+  useEffect(() => {
+    void loadRooms();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sessionToken, adminOpen]);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      void refreshRooms();
+    }, 15_000);
+    return () => window.clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sessionToken]);
+
+  useEffect(() => {
+    if (!activeRoomId) return;
+    let active = true;
+    const roomId = activeRoomId;
+    const applyOnlineCount = (onlineCount: number) => {
+      if (!active) return;
+      presenceCountsRef.current[roomId] = onlineCount;
+      setRooms((prev) => prev.map((room) => (room.id === roomId ? { ...room, onlineCount } : room)));
+    };
+    void touchRoomPresence(sessionToken, roomId)
+      .then((data) => applyOnlineCount(data.onlineCount))
+      .catch(() => {});
+    const timer = window.setInterval(() => {
+      void touchRoomPresence(sessionToken, roomId)
+        .then((data) => applyOnlineCount(data.onlineCount))
+        .catch(() => {});
+    }, 15_000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+      void leaveRoomPresence(sessionToken, roomId)
+        .then((data) => {
+          presenceCountsRef.current[data.roomId] = data.onlineCount;
+          setRooms((prev) =>
+            prev.map((room) => (room.id === data.roomId ? { ...room, onlineCount: data.onlineCount } : room)),
+          );
+        })
+        .catch(() => {});
+    };
+  }, [activeRoomId, sessionToken]);
+
+  useEffect(() => {
+    presenceCountsRef.current = {};
+    let disposed = false;
+    let socket: WebSocket | null = null;
+    let retryTimer: number | null = null;
+    let retryDelay = 1000;
+
+    const connect = () => {
+      if (disposed) return;
+      socket = new WebSocket(presenceWebSocketUrl(sessionToken));
+      socket.onopen = () => {
+        retryDelay = 1000;
+      };
+      socket.onmessage = (event) => {
+        try {
+          const message = JSON.parse(String(event.data)) as {
+            type?: string;
+            counts?: Record<string, number>;
+            roomId?: string;
+            onlineCount?: number;
+          };
+          if (message.type === 'presence_snapshot' && message.counts) {
+            const counts = message.counts;
+            presenceCountsRef.current = { ...counts };
+            setRooms((prev) =>
+              prev.map((room) => ({ ...room, onlineCount: counts[room.id] ?? 0 })),
+            );
+          } else if (
+            message.type === 'presence_update' &&
+            typeof message.roomId === 'string' &&
+            typeof message.onlineCount === 'number'
+          ) {
+            const { roomId, onlineCount } = message;
+            presenceCountsRef.current = { ...presenceCountsRef.current, [roomId]: onlineCount };
+            setRooms((prev) =>
+              prev.map((room) => (room.id === roomId ? { ...room, onlineCount } : room)),
+            );
+          }
+        } catch {
+          // 忽略无法解析的消息
+        }
+      };
+      socket.onerror = () => {
+        socket?.close();
+      };
+      socket.onclose = () => {
+        if (disposed) return;
+        retryTimer = window.setTimeout(connect, retryDelay);
+        retryDelay = Math.min(retryDelay * 2, 5000);
+      };
+    };
+
+    connect();
+
+    return () => {
+      disposed = true;
+      if (retryTimer !== null) window.clearTimeout(retryTimer);
+      socket?.close();
+    };
+  }, [sessionToken]);
+
+  useEffect(() => {
+    let cancelled = false;
+    getServerSettings(sessionToken)
+      .then((data) => {
+        if (!cancelled) {
+          setAnnouncement(data.announcement);
+          setServerName(data.serverName ?? 'KUKO');
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [sessionToken, adminOpen]);
+
+  useEffect(() => {
+    if (!activeRoomId) {
+      setRoomMembers([]);
+      return;
+    }
+    let cancelled = false;
+    setRoomMembersLoading(true);
+    listRoomMembers(sessionToken, activeRoomId)
+      .then((data) => {
+        if (!cancelled) {
+          const items = data.items ?? [];
+          setRoomMembers(items);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setRoomMembers([]);
+      })
+      .finally(() => {
+        if (!cancelled) setRoomMembersLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeRoomId, sessionToken]);
+
+  const activeRoom = rooms.find((room) => room.id === activeRoomId) ?? null;
+
+  useEffect(() => {
+    let cancelled = false;
+    setMessages([]);
+    setMessagesError(null);
+    setMessagesHasMore(false);
+    setLoadingEarlier(false);
+    setComposerText('');
+
+    if (!activeRoomId) {
+      setMessagesLoading(false);
+      return;
+    }
+
+    setMessagesLoading(true);
+    listRoomMessages(sessionToken, activeRoomId)
+      .then((data) => {
+        if (cancelled) return;
+        scrollAnchorRef.current = 'bottom';
+        setMessages(data.items ?? []);
+        setMessagesHasMore(Boolean(data.hasMore));
+      })
+      .catch((error) => {
+        if (cancelled) return;
+        setMessages([]);
+        setMessagesHasMore(false);
+        setMessagesError(friendlyError(error));
+      })
+      .finally(() => {
+        if (!cancelled) setMessagesLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [activeRoomId, sessionToken]);
+
+  useLayoutEffect(() => {
+    const node = messagesRef.current;
+    const anchor = scrollAnchorRef.current;
+    if (!node || anchor === null) return;
+    if (anchor === 'bottom') {
+      node.scrollTop = node.scrollHeight;
+    } else {
+      node.scrollTop = node.scrollHeight - anchor.height + anchor.top;
+    }
+    scrollAnchorRef.current = null;
+  }, [messages]);
+
+  const loadEarlierMessages = async () => {
+    if (!activeRoomId || messagesLoading || loadingEarlier || !messagesHasMore || messages.length === 0) return;
+    const node = messagesRef.current;
+    if (!node) return;
+    scrollAnchorRef.current = { height: node.scrollHeight, top: node.scrollTop };
+    setLoadingEarlier(true);
+    try {
+      const data = await listRoomMessages(sessionToken, activeRoomId, { before: messages[0].id });
+      const older = data.items ?? [];
+      setMessages((prev) => {
+        const seen = new Set(prev.map((item) => item.id));
+        return [...older.filter((item) => !seen.has(item.id)), ...prev];
+      });
+      setMessagesHasMore(Boolean(data.hasMore));
+    } catch (error) {
+      scrollAnchorRef.current = null;
+      Toast.error(friendlyError(error));
+    } finally {
+      setLoadingEarlier(false);
+    }
+  };
+
+  const handleMessagesScroll = () => {
+    const node = messagesRef.current;
+    if (!node) return;
+    if (node.scrollTop <= 5 && messagesHasMore && !loadingEarlier && !messagesLoading && messages.length > 0) {
+      void loadEarlierMessages();
+    }
+  };
+
+  const handleSendMessage = async () => {
+    const content = composerText.trim();
+    if (!content || !activeRoomId || sendingMessage) return;
+    setSendingMessage(true);
+    try {
+      const data = await sendRoomMessage(sessionToken, activeRoomId, content);
+      scrollAnchorRef.current = 'bottom';
+      setMessages((prev) => [...prev, data.message]);
+      setComposerText('');
+    } catch (error) {
+      Toast.error(friendlyError(error));
+    } finally {
+      setSendingMessage(false);
+    }
+  };
+
+  const handleEnterRoom = async (room: RoomListItem) => {
+    if (enteringRoomId) return;
+    setEnteringRoomId(room.id);
+    try {
+      await joinRoom(sessionToken, room.id);
+      setActiveRoomId(room.id);
+      const data = await listRooms(sessionToken);
+      const items = data.items ?? [];
+      setRooms(items);
+      setRoomTotal(data.total ?? 0);
+    } catch (error) {
+      Toast.error(friendlyError(error));
+    } finally {
+      setEnteringRoomId(null);
+    }
+  };
+
+  const handleLeaveRoom = async () => {
+    if (!activeRoomId || leavingRoomId) return;
+    const roomId = activeRoomId;
+    setLeavingRoomId(roomId);
+    try {
+      await leaveRoom(sessionToken, roomId);
+      setActiveRoomId(null);
+      setRoomMembers([]);
+      Toast.success('已离开频道');
+      const data = await listRooms(sessionToken);
+      setRooms(mergePresenceCounts(data.items ?? []));
+      setRoomTotal(data.total ?? 0);
+    } catch (error) {
+      Toast.error(friendlyError(error));
+    } finally {
+      setLeavingRoomId(null);
+    }
+  };
+
+  if (adminOpen) {
+    return (
+      <AdminPage
+        user={user}
+        sessionToken={sessionToken}
+        onBack={() => setAdminOpen(false)}
+        onAnnouncementChange={setAnnouncement}
+        onServerNameChange={setServerName}
+      />
+    );
+  }
+
+  const displayName = user.username?.trim() || user.email?.trim() || 'KUKO 用户';
+  const avatarInitial = Array.from(displayName)[0]?.toUpperCase() ?? '?';
+
+  return (
+    <div className="mp-shell">
+      <div className="mp-body">
+        <nav className="mp-rail" aria-label="服务器选择">
+          <img className="mp-rail-logo" src="/icons/kuko-icon.svg" alt="" aria-hidden="true" />
+          <span className="mp-rail-rule" aria-hidden="true" />
+          <button type="button" className="mp-rail-server is-active" aria-label="服务器 S">
+            S
+          </button>
+          <button type="button" className="mp-rail-server" aria-label="服务器 G">
+            G
+          </button>
+          <button type="button" className="mp-rail-server" aria-label="服务器 T">
+            T
+          </button>
+          <button type="button" className="mp-rail-server mp-rail-add" aria-label="添加服务器">
+            <IconPlus size="small" />
+          </button>
+          <span className="mp-rail-spacer" aria-hidden="true" />
+          <button type="button" className="mp-rail-more" aria-label="更多">
+            <IconMore size="small" />
+          </button>
+        </nav>
+
+        <aside className="mp-sidebar">
+          <div className="mp-side-head">
+            <span className="mp-side-heading">{serverName.trim() || '服务器'}</span>
+            {user.isAdmin === true && (
+              <Button
+                className="mp-icon-button"
+                theme="borderless"
+                type="tertiary"
+                icon={<IconMore />}
+                aria-label="服务器设置"
+                title="服务器设置"
+                onClick={() => setAdminOpen(true)}
+              />
+            )}
+          </div>
+
+          <div className="mp-connection-card">
+            <div className="mp-connection-line">
+              <i className="mp-dot" aria-hidden="true" />
+              <span>已连接</span>
+              <span className="mp-connection-latency">
+                <SignalBars />
+                {voiceStats?.latencyMs != null ? `${voiceStats.latencyMs} ms` : '—'}
+              </span>
+            </div>
+            <div className="mp-connection-name">
+              {announcement.trim() ? <MarkdownText text={announcement.trim()} /> : '暂无公告'}
+            </div>
+          </div>
+
+          <div className="mp-channel-scroll">
+            {roomsLoading ? (
+              <div className="mp-channel-state">
+                <Spin size="small" />
+                <span>正在加载频道...</span>
+              </div>
+            ) : roomsError ? (
+              <div className="mp-channel-state">
+                <Empty title="频道加载失败" description={roomsError} />
+                <Button theme="borderless" type="tertiary" onClick={() => void loadRooms()}>
+                  重试
+                </Button>
+              </div>
+            ) : rooms.length === 0 ? (
+              <div className="mp-channel-state">
+                <Empty title="暂无频道" description="还没有可加入的频道" />
+              </div>
+            ) : (
+              <Collapse className="mp-group-collapse" defaultActiveKey={['all']}>
+                <Collapse.Panel
+                  itemKey="all"
+                  showArrow={false}
+                  header={
+                    <div className="mp-group-title">
+                      <IconChevronDown size="small" />
+                      <Typography.Text className="mp-group-name">全部频道</Typography.Text>
+                      <span className="mp-group-count">({roomTotal})</span>
+                    </div>
+                  }
+                >
+                  <List
+                    className="mp-channel-list"
+                    dataSource={rooms}
+                    split={false}
+                    renderItem={(room) => {
+                      const active = room.id === activeRoomId;
+                      const entering = enteringRoomId === room.id;
+                      return (
+                        <List.Item className="mp-channel-item">
+                          <div
+                            className={`mp-channel${active ? ' is-active' : ''}${entering ? ' is-entering' : ''}`}
+                            onDoubleClick={() => void handleEnterRoom(room)}
+                            title="双击进入频道"
+                            aria-busy={entering}
+                          >
+                            <span className="mp-channel-chev" aria-hidden="true">
+                              {active ? <IconChevronDown size="small" /> : <IconChevronRight size="small" />}
+                            </span>
+                            {room.icon?.trim() ? (
+                              <RoomIcon icon={room.icon} className="mp-channel-icon mp-channel-room-icon" />
+                            ) : (
+                              <span className="mp-channel-icon mp-channel-room-icon mp-channel-icon-placeholder" aria-hidden="true">
+                                #
+                              </span>
+                            )}
+                            <span className="mp-channel-name">{room.name}</span>
+                            <span className="mp-channel-count">{room.onlineCount ?? 0} 人</span>
+                          </div>
+                          {active && (
+                            <div className="mp-member-list">
+                              {roomMembersLoading ? (
+                                <div className="mp-member-state">
+                                  <Spin size="small" />
+                                </div>
+                              ) : roomMembers.length === 0 ? (
+                                <div className="mp-member-state">暂无成员</div>
+                              ) : (
+                                roomMembers.map((member, index) => (
+                                  <div
+                                    className={`mp-member-row${member.userId === user.id ? ' is-me' : ''}`}
+                                    key={member.userId}
+                                  >
+                                    <Avatar
+                                      size="extra-extra-small"
+                                      src={member.avatar || undefined}
+                                      style={{ background: avatarBackground(index) }}
+                                      className="mp-member-avatar"
+                                    >
+                                      {initialOf(member.username)}
+                                    </Avatar>
+                                    <span className="mp-member-name">
+                                      {member.username}
+                                    </span>
+                                    {member.userId === user.id && (
+                                      <Button
+                                        className="mp-member-leave"
+                                        aria-label="离开频道"
+                                        title="离开频道"
+                                        theme="borderless"
+                                        type="tertiary"
+                                        icon={<IconExit size="small" />}
+                                        loading={leavingRoomId === activeRoomId}
+                                        disabled={leavingRoomId === activeRoomId}
+                                        onClick={() => void handleLeaveRoom()}
+                                      />
+                                    )}
+                                  </div>
+                                ))
+                              )}
+                            </div>
+                          )}
+                        </List.Item>
+                      );
+                    }}
+                  />
+                </Collapse.Panel>
+              </Collapse>
+            )}
+          </div>
+
+          <div className="mp-side-footer">
+            <Avatar
+              size="default"
+              src={user.avatar?.trim() || undefined}
+              style={{ background: AVATAR_BACKGROUNDS[0] }}
+              className="mp-side-avatar"
+            >
+              {avatarInitial}
+            </Avatar>
+            <div className="mp-side-user">
+              <div className="mp-side-username">{displayName}</div>
+              <div className="mp-side-status">
+                <i className="mp-dot" aria-hidden="true" />
+                在线
+              </div>
+            </div>
+            <div className="mp-side-actions">
+              <VolumePopover
+                title="麦克风音量"
+                value={micGain}
+                onChange={(value) => setMicGain(value)}
+                trigger="hover"
+              >
+                <Button
+                  className={`mp-side-voice-btn${micOn && micGain > 0 ? ' is-on' : ''}`}
+                  theme="borderless"
+                  type="tertiary"
+                  icon={micOn && micGain > 0 ? <IconMicrophone /> : <IconMicrophoneOff />}
+                  aria-label="麦克风音量"
+                  aria-pressed={micOn && micGain > 0}
+                  onClick={() => {
+                    if (micOn && micGain > 0) setMicOn(false);
+                    else if (micOn) setMicGain(1);
+                    else setMicOn(true);
+                  }}
+                />
+              </VolumePopover>
+              <VolumePopover
+                title="扬声器音量"
+                value={outputMuted ? 0 : outputGain}
+                onChange={(value) => {
+                  setOutputGain(value);
+                  if (value > 0) setOutputMuted(false);
+                }}
+                trigger="hover"
+              >
+                <Button
+                  className={`mp-side-voice-btn${outputMuted || outputGain === 0 ? '' : ' is-on'}`}
+                  theme="borderless"
+                  type="tertiary"
+                  icon={<IconVolume2 />}
+                  aria-label="扬声器音量"
+                  aria-pressed={outputMuted || outputGain === 0}
+                  onClick={() => {
+                    if (outputMuted || outputGain === 0) {
+                      setOutputMuted(false);
+                      if (outputGain === 0) setOutputGain(1);
+                    } else {
+                      setOutputMuted(true);
+                    }
+                  }}
+                />
+              </VolumePopover>
+            </div>
+            <Button
+              className="mp-side-setting"
+              theme="borderless"
+              type="tertiary"
+              icon={<IconSetting />}
+              aria-label="设置"
+              onClick={() => setSettingsOpen(true)}
+            />
+          </div>
+        </aside>
+
+        <main className="mp-center">
+          <section className="mp-chat">
+            <header className="mp-chat-head">
+              <div className="mp-chat-title">
+                <div className="mp-chat-title-row">
+                  <span className="mp-chat-hash" aria-hidden="true">#</span>
+                  <span className="mp-chat-name">{activeRoom ? activeRoom.name : '频道聊天'}</span>
+                </div>
+                <div className="mp-chat-sub">
+                  {activeRoom ? `${activeRoom.onlineCount ?? 0} 人在线` : '双击左侧频道进入'}
+                </div>
+              </div>
+            </header>
+            <div className="mp-messages" ref={messagesRef} onScroll={handleMessagesScroll}>
+              {messagesLoading ? (
+                <div className="mp-chat-empty">
+                  <Spin size="small" />
+                </div>
+              ) : messagesError ? (
+                <div className="mp-chat-empty">{messagesError}</div>
+              ) : messages.length === 0 ? (
+                <div className="mp-chat-empty">还没有消息，来打个招呼吧。</div>
+              ) : (
+                <>
+                  {loadingEarlier && <div className="mp-messages-loading">正在加载更早的消息...</div>}
+                  <div className="mp-day-divider">
+                    <span>今天</span>
+                  </div>
+                  <div className="mp-message-list">
+                    {messages.map((message) => (
+                      <div className="mp-message" key={message.id}>
+                        <Avatar
+                          size="small"
+                          src={message.avatar?.trim() || undefined}
+                          style={{ background: avatarBackground(message.userId) }}
+                          className="mp-message-avatar"
+                        >
+                          {initialOf(message.username)}
+                        </Avatar>
+                        <div className="mp-message-body">
+                          <div className="mp-message-meta">
+                            <span className="mp-message-name">{message.username}</span>
+                            <span className="mp-message-time">{formatMessageTime(message.createdAt)}</span>
+                          </div>
+                          <div className="mp-message-text">{message.content}</div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </>
+              )}
+            </div>
+            <div className="mp-composer">
+              <div className="mp-composer-box">
+                <TextArea
+                  className="mp-composer-input"
+                  borderless
+                  rows={1}
+                  autosize={{ minRows: 1, maxRows: 8 }}
+                  placeholder={activeRoom ? `给 #${activeRoom.name} 发消息…` : '选择频道后即可发消息'}
+                  value={composerText}
+                  onChange={setComposerText}
+                  onKeyDown={(event) => {
+                    if (event.nativeEvent.isComposing) return;
+                    if (event.key === 'Enter' && !event.shiftKey) {
+                      event.preventDefault();
+                      void handleSendMessage();
+                    }
+                  }}
+                  disabled={sendingMessage || !activeRoomId}
+                />
+                <div className="mp-composer-tools">
+                  <Button
+                    className="mp-composer-icon"
+                    theme="borderless"
+                    type="tertiary"
+                    icon={<IconEmoji />}
+                    aria-label="表情"
+                  />
+                  <Button
+                    className="mp-composer-icon"
+                    theme="borderless"
+                    type="tertiary"
+                    icon={<IconPaperclip />}
+                    aria-label="附件"
+                    title="附件"
+                    onClick={() => Toast.info('暂不支持')}
+                  />
+                  <Button
+                    className="mp-composer-icon"
+                    theme="borderless"
+                    type="tertiary"
+                    icon={<IconImage />}
+                    aria-label="图片"
+                    title="图片"
+                    onClick={() => Toast.info('暂不支持')}
+                  />
+                  <span className="mp-composer-spacer" />
+                  <span className="mp-composer-hint">Enter 发送</span>
+                  <Button
+                    className="mp-send-button"
+                    theme="solid"
+                    type="primary"
+                    aria-label="发送"
+                    loading={sendingMessage}
+                    disabled={!activeRoomId || sendingMessage || !composerText.trim()}
+                    onClick={() => void handleSendMessage()}
+                  >
+                    发送
+                  </Button>
+                </div>
+              </div>
+            </div>
+          </section>
+
+        </main>
+
+        <aside className="mp-info">
+          <h2 className="mp-info-title">频道信息</h2>
+          <section className="mp-info-card">
+            <div className="mp-info-room">
+              <span className="mp-info-room-icon">
+                {activeRoom?.icon?.trim() ? (
+                  <RoomIcon icon={activeRoom.icon} className="mp-info-room-icon-content" />
+                ) : (
+                  <IconVolume2 />
+                )}
+              </span>
+              <span>{activeRoom ? activeRoom.name : '请选择频道'}</span>
+            </div>
+            <div className="mp-info-desc">
+              {activeRoom ? (
+                activeRoom.description?.trim() ? (
+                  <MarkdownText text={activeRoom.description.trim()} />
+                ) : (
+                  '暂无频道介绍'
+                )
+              ) : (
+                '双击左侧频道进入'
+              )}
+            </div>
+            {activeRoom && <p className="mp-info-id">频道 ID：{activeRoom.id}</p>}
+          </section>
+
+          <section className="mp-info-section">
+            <div className="mp-info-label">
+              <IconUserGroup />
+              <span>在线成员</span>
+              <span className="mp-info-count">{activeRoom ? `${activeRoom.onlineCount ?? 0} 人` : '—'}</span>
+            </div>
+          </section>
+
+          <section className="mp-info-section">
+            <div className="mp-info-label">
+              <IconSignal />
+              <span>通话质量</span>
+            </div>
+            <div className="mp-quality-row">
+              <span>网络延迟</span>
+              <strong>{voiceStats?.latencyMs != null ? `${voiceStats.latencyMs} ms` : '—'}</strong>
+            </div>
+            <div className="mp-quality-row">
+              <span>丢包率</span>
+              <strong>
+                {voiceStats?.lossRate != null ? `${(voiceStats.lossRate * 100).toFixed(1)}%` : '—'}
+              </strong>
+            </div>
+          </section>
+
+          <section className="mp-info-section">
+            <div className="mp-info-label">语音服务</div>
+            <div className="mp-service-row">
+              <span className="mp-service-avatar">V</span>
+              <span className="mp-service-name">Volcengine RTC</span>
+              <span className="mp-service-status">
+                {activeRoomId ? (voiceConnected ? '已连接' : '连接中…') : '未连接'}
+              </span>
+            </div>
+            {voiceError && <div className="mp-service-error">{voiceError}</div>}
+            <div className="mp-service-row is-dim">
+              <span className="mp-service-avatar">T</span>
+              <span className="mp-service-name">TeamSpeak 适配</span>
+              <span className="mp-service-status">后续支持</span>
+            </div>
+          </section>
+        </aside>
+      </div>
+
+      <Modal
+        className="us-settings-modal"
+        title="用户设置"
+        visible={settingsOpen}
+        onCancel={() => setSettingsOpen(false)}
+        footer={null}
+        maskClosable
+        width={760}
+      >
+        {settingsOpen && (
+          <UserSettingsPage
+            user={user}
+            sessionToken={sessionToken}
+            onUserChange={onUserChange}
+            outputGain={outputGain}
+            onOutputGainChange={(value) => {
+              setOutputGain(value);
+              if (value > 0) setOutputMuted(false);
+            }}
+          />
+        )}
+      </Modal>
+    </div>
+  );
+}

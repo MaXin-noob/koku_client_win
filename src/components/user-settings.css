@@ -1,0 +1,180 @@
+.us-settings-modal .semi-modal-content {
+  border-radius: 14px;
+  padding: 0;
+  overflow: hidden;
+}
+
+.us-settings-modal .semi-modal-header {
+  margin: 0;
+  padding: 18px 24px 0;
+}
+
+.us-settings-modal .semi-modal-title {
+  color: var(--mp-text);
+}
+
+.us-settings-modal .semi-modal-body {
+  padding: 12px 24px 18px;
+}
+
+.us-page-content {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  width: 100%;
+  max-width: 720px;
+  max-height: calc(100vh - 220px);
+  overflow-y: auto;
+  box-sizing: border-box;
+  padding: 4px 4px 8px;
+  color: var(--mp-text);
+}
+
+.us-profile {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.us-avatar.semi-avatar {
+  width: 56px;
+  height: 56px;
+  font-size: 24px;
+  flex: none;
+}
+
+.us-profile-info {
+  min-width: 0;
+}
+
+.us-profile-name {
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.us-profile-email {
+  color: #8b95a5;
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.us-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 16px;
+  border-top: 1px solid #eef1f5;
+}
+
+.us-section-title {
+  margin: 0;
+  color: #374151;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.us-desc {
+  margin: 0;
+  color: #8b95a5;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.us-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.us-row > .semi-input-wrapper {
+  flex: 1;
+}
+
+.us-avatar-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.us-file-input {
+  display: none;
+}
+
+.us-password-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.us-password-actions {
+  display: flex;
+  justify-content: flex-start;
+  margin-top: 2px;
+}
+
+.us-error {
+  color: #d83535;
+  font-size: 12px;
+}
+
+.us-voice-section {
+  gap: 10px;
+}
+
+.us-voice-heading {
+  margin: 4px 0 0;
+  color: #4b5563;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.us-field-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.us-field-label {
+  flex: 0 0 150px;
+  color: #374151;
+  font-size: 12px;
+}
+
+.us-field-select {
+  flex: 1;
+  height: 30px;
+  padding: 0 8px;
+  border: 1px solid #d6dde6;
+  border-radius: 6px;
+  background: #fff;
+  color: #374151;
+  font-size: 12px;
+}
+
+.us-check-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: #374151;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.us-check-row input {
+  width: 14px;
+  height: 14px;
+  margin: 0;
+}
+
+.us-range {
+  flex: 1;
+  min-width: 0;
+}
+
+.us-range-value {
+  flex: 0 0 42px;
+  text-align: right;
+  color: #6b7280;
+  font-size: 12px;
+}
