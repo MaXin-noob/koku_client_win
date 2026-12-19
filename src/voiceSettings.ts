@@ -17,6 +17,32 @@ export interface AudioDeviceOption {
 export const VOICE_SETTINGS_EVENT = 'kuko:voice-settings-changed';
 
 const STORAGE_KEY = 'kuko.voiceSettings';
+const LAST_VOICE_CHANNEL_KEY = 'kuko.lastVoiceChannel';
+
+export interface LastVoiceChannelState {
+  roomId: string;
+  micOn: boolean;
+}
+
+export function readLastVoiceChannelState(): LastVoiceChannelState | null {
+  try {
+    const raw = localStorage.getItem(LAST_VOICE_CHANNEL_KEY);
+    if (!raw) return null;
+    const value = JSON.parse(raw) as Partial<LastVoiceChannelState>;
+    if (typeof value.roomId !== 'string' || !value.roomId) return null;
+    return { roomId: value.roomId, micOn: value.micOn === true };
+  } catch {
+    return null;
+  }
+}
+
+export function writeLastVoiceChannelState(state: LastVoiceChannelState): void {
+  try {
+    localStorage.setItem(LAST_VOICE_CHANNEL_KEY, JSON.stringify(state));
+  } catch {
+    // 本地存储不可用时忽略
+  }
+}
 
 const DEFAULT_VOICE_SETTINGS: VoiceSettings = {
   micDeviceId: '',

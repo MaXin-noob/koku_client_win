@@ -1,0 +1,47 @@
+import { check } from '@tauri-apps/plugin-updater';
+import { relaunch } from '@tauri-apps/plugin-process';
+import { Toast } from '@douyinfe/semi-ui';
+
+let autoCheckStarted = false;
+
+function isTauriRuntime(): boolean {
+  return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
+}
+
+export async function checkForUpdates(): Promise<void> {
+  if (autoCheckStarted) return;
+  autoCheckStarted = true;
+  if (!isTauriRuntime()) return;
+
+  try {
+    const update = await check();
+    if (!update) return;
+
+    Toast.info(`发现新版本 v${update.version}，正在下载安装…`);
+    let downloaded = 0;
+    let total = 0;
+    let lastPercent = -1;
+
+    await update.downloadAndInstall((event) => {
+      if (event.event === 'Started') {
+        total = event.data.contentLength ?? 0;
+      } else if (event.event === 'Progress') {
+        downloaded += event.data.chunkLength;
+        if (total > 0) {
+          const percent = Math.min(100, Math.round((downloaded / total) * 100));
+          if (percent !== lastPercent) {
+            lastPercent = percent;
+            Toast.info(`正在下载新版本 v${update.version}… ${percent}%`);
+          }
+        }
+      } else if (event.event === 'Finished') {
+        Toast.info('更新包下载完成，正在安装…');
+      }
+    });
+
+    Toast.success('更新已安装，正在重启应用…');
+    await relaunch();
+  } catch (error) {
+    console.warn('[updater] 检查或安装更新失败:', error);
+  }
+}

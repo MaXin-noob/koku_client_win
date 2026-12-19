@@ -10,6 +10,8 @@ fn greet(name: &str) -> String {
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_process::init())
         .on_permission_request(|webview, kind| {
             // 只自动允许主窗口的麦克风权限请求；其他权限仍走系统默认流程。
             if webview.label() == "main" {

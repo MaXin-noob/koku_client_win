@@ -476,6 +476,15 @@ img.mp-channel-room-icon {
   text-overflow: ellipsis;
 }
 
+.mp-speaking-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #14b89a;
+  transition: opacity 0.15s ease;
+}
+
 .mp-member-leave.semi-button {
   flex: none;
   margin-left: auto;

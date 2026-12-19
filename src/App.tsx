@@ -10,11 +10,16 @@ import {
   saveRememberToken,
   saveSession,
 } from './sessionStore';
+import { checkForUpdates } from './updater';
 
 export default function App() {
   const [session, setSession] = useState<LoginResponse | null>(() => loadSession());
   const [booting, setBooting] = useState(() => loadSession() === null);
   const started = useRef(false);
+
+  useEffect(() => {
+    void checkForUpdates();
+  }, []);
 
   useEffect(() => {
     if (started.current) return;

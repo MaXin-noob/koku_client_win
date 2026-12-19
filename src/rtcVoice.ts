@@ -1,5 +1,17 @@
 import VERTC, { MediaType, StreamIndex, type IRTCEngine } from '@volcengine/rtc';
 
+export type RtcVoiceGateMode = 'normal' | 'vad' | 'ptt';
+
+/** 本地 VAD 的音量报告间隔（毫秒） */
+const VAD_REPORT_INTERVAL_MS = 200;
+/**
+ * 本地 VAD 的 linearVolume 阈值：SDK 取值范围 [0,255]，
+ * 其中 0-25 近似无声、26-75 低音量，因此 >=26 视为正在说话。
+ */
+const VAD_VOLUME_THRESHOLD = 26;
+/** 话音低于阈值后的尾音保持时间（毫秒），避免吞字 */
+const VAD_HOLD_MS = 600;
+
 export interface RtcVoiceJoinOptions {
   appId: string;
   token: string;
@@ -13,6 +25,11 @@ export interface RtcVoiceJoinOptions {
   outputMuted: boolean;
   micDeviceId?: string;
   speakerDeviceId?: string;
+  /** 有效麦克风门控模式：normal=micOn 直接生效；vad=本地语音活动检测；ptt=按住说话 */
+  gateMode?: RtcVoiceGateMode;
+  onVadSpeakingChange?: (speaking: boolean) => void;
+  /** “谁在说话”统一检测回调：返回当前正在说话的 RTC userId 数组（本地+远端） */
+  onSpeakingUsersChange?: (userIds: string[]) => void;
 }
 
 export interface RtcVoiceStats {
@@ -44,6 +61,14 @@ export class RtcVoiceSession {
   private options: RtcVoiceJoinOptions | null = null;
   private readonly remoteUserIds = new Set<string>();
   private micPublished = false;
+  private audioCaptureStarted = false;
+  private gateMode: RtcVoiceGateMode = 'normal';
+  private vadActive = false;
+  private vadTimer: number | null = null;
+  private lastVoiceAt = 0;
+  private pttHeld = false;
+  private readonly speakingUserIds = new Set<string>();
+  private readonly speakingTimers = new Map<string, number>();
   private localRtt: number | null = null;
   private localLossRate: number | null = null;
   private remoteRtt: number | null = null;
@@ -84,6 +109,147 @@ export class RtcVoiceSession {
     );
   }
 
+  private clearVadTimer(): void {
+    if (this.vadTimer !== null) {
+      window.clearTimeout(this.vadTimer);
+      this.vadTimer = null;
+    }
+  }
+
+  private emitSpeakingUsers(): void {
+    this.options?.onSpeakingUsersChange?.([...this.speakingUserIds]);
+  }
+
+  private markSpeaking(userId: string): void {
+    if (!userId) return;
+    if (!this.speakingUserIds.has(userId)) {
+      this.speakingUserIds.add(userId);
+      this.emitSpeakingUsers();
+    }
+    const previous = this.speakingTimers.get(userId);
+    if (previous !== undefined) window.clearTimeout(previous);
+    const timer = window.setTimeout(() => {
+      this.speakingTimers.delete(userId);
+      if (this.speakingUserIds.delete(userId)) this.emitSpeakingUsers();
+    }, VAD_HOLD_MS);
+    this.speakingTimers.set(userId, timer);
+  }
+
+  private clearSpeaking(userId: string): void {
+    const timer = this.speakingTimers.get(userId);
+    if (timer !== undefined) {
+      window.clearTimeout(timer);
+      this.speakingTimers.delete(userId);
+    }
+    if (this.speakingUserIds.delete(userId)) this.emitSpeakingUsers();
+  }
+
+  private clearAllSpeaking(): void {
+    for (const timer of this.speakingTimers.values()) window.clearTimeout(timer);
+    this.speakingTimers.clear();
+    if (this.speakingUserIds.size > 0) {
+      this.speakingUserIds.clear();
+      this.emitSpeakingUsers();
+    }
+  }
+
+  private resetVadState(): void {
+    this.clearVadTimer();
+    if (this.vadActive) {
+      this.vadActive = false;
+      this.options?.onVadSpeakingChange?.(false);
+    }
+  }
+
+  private shouldTransmit(): boolean {
+    if (!this.options?.micOn) return false;
+    if (this.gateMode === 'vad') return this.vadActive;
+    if (this.gateMode === 'ptt') return this.pttHeld;
+    return true;
+  }
+
+  private shouldCapture(): boolean {
+    if (!this.options?.micOn) return false;
+    if (this.gateMode === 'ptt') return this.pttHeld;
+    // VAD 模式需要保持本地采集，才能收到 onLocalAudioPropertiesReport 的 linearVolume。
+    return true;
+  }
+
+  private async syncMicState(): Promise<void> {
+    const engine = this.engine;
+    if (!engine || !this.options || !this.options.canPublish) return;
+    const shouldCapture = this.shouldCapture();
+    const shouldTransmit = this.shouldTransmit();
+    if (shouldCapture && !this.audioCaptureStarted) {
+      await engine.startAudioCapture();
+      this.audioCaptureStarted = true;
+    }
+    if (!shouldCapture && this.audioCaptureStarted) {
+      if (this.micPublished) {
+        await engine.unpublishStream(MediaType.AUDIO);
+        this.micPublished = false;
+      }
+      await engine.stopAudioCapture();
+      this.audioCaptureStarted = false;
+      return;
+    }
+    if (shouldTransmit && !this.micPublished) {
+      await engine.publishStream(MediaType.AUDIO);
+      this.micPublished = true;
+    } else if (!shouldTransmit && this.micPublished) {
+      await engine.unpublishStream(MediaType.AUDIO);
+      this.micPublished = false;
+    }
+  }
+
+  private setVadActive(active: boolean): void {
+    if (this.vadActive === active) return;
+    this.vadActive = active;
+    this.options?.onVadSpeakingChange?.(active);
+    void this.syncMicState().catch((error) => this.notifyError(error));
+  }
+
+  private handleLocalAudioPropertiesReport(
+    event: Array<{ streamIndex: StreamIndex; audioPropertiesInfo: { linearVolume: number } }>,
+  ): void {
+    let volume = 0;
+    for (const info of event) {
+      if (info.streamIndex === StreamIndex.STREAM_INDEX_MAIN) {
+        volume = Math.max(volume, info.audioPropertiesInfo?.linearVolume ?? 0);
+      }
+    }
+    const userId = this.options?.userId;
+    const localAllowed = Boolean(this.options?.micOn) && (this.gateMode !== 'ptt' || this.pttHeld);
+    if (userId) {
+      if (localAllowed && volume >= VAD_VOLUME_THRESHOLD) this.markSpeaking(userId);
+      else if (!localAllowed) this.clearSpeaking(userId);
+    }
+    if (this.gateMode !== 'vad' || !this.options?.micOn) return;
+    if (volume >= VAD_VOLUME_THRESHOLD) {
+      this.lastVoiceAt = Date.now();
+      this.clearVadTimer();
+      this.vadTimer = window.setTimeout(() => {
+        this.vadTimer = null;
+        if (Date.now() - this.lastVoiceAt >= VAD_HOLD_MS) this.setVadActive(false);
+      }, VAD_HOLD_MS);
+      this.setVadActive(true);
+    }
+  }
+
+  private handleRemoteAudioPropertiesReport(
+    event: Array<{
+      streamKey: { userId: string; streamIndex: StreamIndex };
+      audioPropertiesInfo: { linearVolume: number };
+    }>,
+  ): void {
+    for (const info of event) {
+      if (info.streamKey.streamIndex !== StreamIndex.STREAM_INDEX_MAIN) continue;
+      const userId = info.streamKey.userId;
+      const volume = info.audioPropertiesInfo?.linearVolume ?? 0;
+      if (userId && volume >= VAD_VOLUME_THRESHOLD) this.markSpeaking(userId);
+    }
+  }
+
   private applyCaptureVolume(): void {
     if (!this.engine || !this.options) return;
     this.engine.setCaptureVolume(StreamIndex.STREAM_INDEX_MAIN, Math.round(this.options.micGain * 100));
@@ -99,6 +265,13 @@ export class RtcVoiceSession {
 
   async join(options: RtcVoiceJoinOptions): Promise<void> {
     this.options = options;
+    this.gateMode = options.gateMode ?? 'normal';
+    this.audioCaptureStarted = false;
+    this.micPublished = false;
+    this.pttHeld = false;
+    this.vadActive = false;
+    this.clearVadTimer();
+    this.clearAllSpeaking();
     const engine = VERTC.createEngine(options.appId);
     this.engine = engine;
     this.resetStats();
@@ -109,6 +282,7 @@ export class RtcVoiceSession {
     });
     engine.on(VERTC.events.onUserLeave, (event) => {
       this.remoteUserIds.delete(event.userInfo.userId);
+      this.clearSpeaking(event.userInfo.userId);
     });
     engine.on(VERTC.events.onUserPublishStream, (event) => {
       this.remoteUserIds.add(event.userId);
@@ -134,6 +308,13 @@ export class RtcVoiceSession {
         : null;
       this.emitStats();
     });
+    engine.on(VERTC.events.onLocalAudioPropertiesReport, (event) => {
+      this.handleLocalAudioPropertiesReport(event);
+    });
+    engine.on(VERTC.events.onRemoteAudioPropertiesReport, (event) => {
+      this.handleRemoteAudioPropertiesReport(event);
+    });
+    engine.enableAudioPropertiesReport({ interval: VAD_REPORT_INTERVAL_MS });
 
     try {
       await engine.joinRoom(
@@ -162,11 +343,7 @@ export class RtcVoiceSession {
           this.notifyError(error);
         }
       }
-      if (options.micOn && options.canPublish) {
-        await engine.startAudioCapture();
-        await engine.publishStream(MediaType.AUDIO);
-        this.micPublished = true;
-      }
+      await this.syncMicState();
       this.applyCaptureVolume();
       this.applyPlaybackVolume();
     } catch (error) {
@@ -179,25 +356,36 @@ export class RtcVoiceSession {
   async setMic(on: boolean): Promise<void> {
     if (!this.options) return;
     this.options.micOn = on;
-    const engine = this.engine;
-    if (!engine || !this.options.canPublish) return;
+    if (!on) {
+      this.resetVadState();
+      this.clearSpeaking(this.options.userId);
+    }
     try {
-      if (on) {
-        if (!this.micPublished) {
-          await engine.startAudioCapture();
-          await engine.publishStream(MediaType.AUDIO);
-          this.micPublished = true;
-        }
-      } else {
-        if (this.micPublished) {
-          await engine.unpublishStream(MediaType.AUDIO);
-          this.micPublished = false;
-        }
-        await engine.stopAudioCapture();
-      }
+      await this.syncMicState();
     } catch (error) {
       this.notifyError(error);
       throw error;
+    }
+  }
+
+  setGateMode(mode: RtcVoiceGateMode): void {
+    if (this.gateMode === mode) return;
+    this.gateMode = mode;
+    if (mode === 'vad') {
+      this.clearVadTimer();
+    } else {
+      this.resetVadState();
+    }
+    if (mode !== 'ptt') this.pttHeld = false;
+    void this.syncMicState().catch((error) => this.notifyError(error));
+  }
+
+  setPttHeld(held: boolean): void {
+    if (this.pttHeld === held) return;
+    this.pttHeld = held;
+    if (!held && this.options?.userId) this.clearSpeaking(this.options.userId);
+    if (this.gateMode === 'ptt') {
+      void this.syncMicState().catch((error) => this.notifyError(error));
     }
   }
 
@@ -243,6 +431,15 @@ export class RtcVoiceSession {
 
   async leave(): Promise<void> {
     const engine = this.engine;
+    this.clearVadTimer();
+    if (this.vadActive) {
+      this.vadActive = false;
+      this.options?.onVadSpeakingChange?.(false);
+    }
+    this.clearAllSpeaking();
+    this.audioCaptureStarted = false;
+    this.pttHeld = false;
+    this.gateMode = 'normal';
     this.engine = null;
     this.options = null;
     this.remoteUserIds.clear();

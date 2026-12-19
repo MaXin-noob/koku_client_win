@@ -39,8 +39,14 @@ import AdminPage from './AdminPage';
 import UserSettingsPage from './UserSettingsPage';
 import VolumePopover from './VolumePopover';
 import MarkdownText from './MarkdownText';
-import { RtcVoiceSession, rtcErrorMessage, type RtcVoiceStats } from '../rtcVoice';
-import { readVoiceSettings, VOICE_SETTINGS_EVENT, type VoiceSettings } from '../voiceSettings';
+import { RtcVoiceSession, rtcErrorMessage, type RtcVoiceGateMode, type RtcVoiceStats } from '../rtcVoice';
+import {
+  readLastVoiceChannelState,
+  readVoiceSettings,
+  VOICE_SETTINGS_EVENT,
+  writeLastVoiceChannelState,
+  type VoiceSettings,
+} from '../voiceSettings';
 
 const AVATAR_BACKGROUNDS = [
   'linear-gradient(135deg, #e6f3ff 0%, #8eb8ef 100%)',
@@ -143,10 +149,21 @@ export default function MainPage({ user, sessionToken, onUserChange }: MainPageP
   const [voiceConnected, setVoiceConnected] = useState(false);
   const [voiceError, setVoiceError] = useState<string | null>(null);
   const [voiceStats, setVoiceStats] = useState<RtcVoiceStats | null>(null);
+  const [vadSpeaking, setVadSpeaking] = useState(false);
+  const [pttHeld, setPttHeld] = useState(false);
+  const [speakingUserIds, setSpeakingUserIds] = useState<Set<string>>(() => new Set());
   const voiceSessionRef = useRef<RtcVoiceSession | null>(null);
   const messagesRef = useRef<HTMLDivElement | null>(null);
   const scrollAnchorRef = useRef<'bottom' | { height: number; top: number } | null>(null);
   const presenceCountsRef = useRef<Record<string, number>>({});
+  const pttMode = voiceSettings.pttEnabled || voiceSettings.vadMode === 'ptt';
+  const voiceGateMode: RtcVoiceGateMode = pttMode
+    ? 'ptt'
+    : voiceSettings.vadMode === 'activity'
+      ? 'vad'
+      : 'normal';
+  const effectiveMicOn =
+    micOn && (voiceGateMode === 'ptt' ? pttHeld : voiceGateMode === 'vad' ? vadSpeaking : true);
 
   useEffect(() => {
     try {
@@ -166,10 +183,18 @@ export default function MainPage({ user, sessionToken, onUserChange }: MainPageP
   }, []);
 
   useEffect(() => {
+    if (!activeRoomId) return;
+    writeLastVoiceChannelState({ roomId: activeRoomId, micOn });
+  }, [activeRoomId, micOn]);
+
+  useEffect(() => {
     if (!activeRoomId) {
       setVoiceConnected(false);
       setVoiceError(null);
       setVoiceStats(null);
+      setVadSpeaking(false);
+      setPttHeld(false);
+      setSpeakingUserIds(new Set());
       return;
     }
     const session = new RtcVoiceSession(
@@ -181,6 +206,8 @@ export default function MainPage({ user, sessionToken, onUserChange }: MainPageP
     setVoiceConnected(false);
     setVoiceError(null);
     setVoiceStats(null);
+    setVadSpeaking(false);
+    setSpeakingUserIds(new Set());
 
     void (async () => {
       try {
@@ -199,6 +226,9 @@ export default function MainPage({ user, sessionToken, onUserChange }: MainPageP
           outputMuted,
           micDeviceId: voiceSettings.micDeviceId,
           speakerDeviceId: voiceSettings.speakerDeviceId,
+          gateMode: voiceGateMode,
+          onVadSpeakingChange: setVadSpeaking,
+          onSpeakingUsersChange: (ids) => setSpeakingUserIds(new Set(ids)),
         });
         if (cancelled) return;
         setVoiceConnected(true);
@@ -220,6 +250,7 @@ export default function MainPage({ user, sessionToken, onUserChange }: MainPageP
       voiceSessionRef.current = null;
       setVoiceConnected(false);
       setVoiceStats(null);
+      setSpeakingUserIds(new Set());
       void session.leave();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -237,6 +268,50 @@ export default function MainPage({ user, sessionToken, onUserChange }: MainPageP
       Toast.error(message);
     });
   }, [micOn]);
+
+  useEffect(() => {
+    voiceSessionRef.current?.setGateMode(voiceGateMode);
+  }, [voiceGateMode]);
+
+  useEffect(() => {
+    voiceSessionRef.current?.setPttHeld(pttHeld);
+  }, [pttHeld]);
+
+  useEffect(() => {
+    if (!pttMode || !activeRoomId) {
+      setPttHeld(false);
+      return;
+    }
+    const isEditable = (target: EventTarget | null) => {
+      const element = target as HTMLElement | null;
+      return Boolean(
+        element && (element.tagName === 'INPUT' || element.tagName === 'TEXTAREA' || element.isContentEditable),
+      );
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.code !== 'Space' || isEditable(event.target)) return;
+      event.preventDefault();
+      if (!event.repeat) setPttHeld(true);
+    };
+    const onKeyUp = (event: KeyboardEvent) => {
+      if (event.code !== 'Space') return;
+      if (!isEditable(event.target)) event.preventDefault();
+      setPttHeld(false);
+    };
+    const release = () => setPttHeld(false);
+    window.addEventListener('keydown', onKeyDown, true);
+    window.addEventListener('keyup', onKeyUp, true);
+    window.addEventListener('blur', release);
+    window.addEventListener('pointerup', release);
+    window.addEventListener('pointercancel', release);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown, true);
+      window.removeEventListener('keyup', onKeyUp, true);
+      window.removeEventListener('blur', release);
+      window.removeEventListener('pointerup', release);
+      window.removeEventListener('pointercancel', release);
+    };
+  }, [pttMode, activeRoomId]);
 
   useEffect(() => {
     voiceSessionRef.current?.setMicGain(micGain);
@@ -527,9 +602,18 @@ export default function MainPage({ user, sessionToken, onUserChange }: MainPageP
 
   const handleEnterRoom = async (room: RoomListItem) => {
     if (enteringRoomId) return;
+    const previousRoomId = activeRoomId;
     setEnteringRoomId(room.id);
     try {
       await joinRoom(sessionToken, room.id);
+      const lastVoiceChannel = readLastVoiceChannelState();
+      const switchedFromOtherRoom =
+        previousRoomId !== null && previousRoomId !== room.id && voiceSettings.autoActivateOnServerSwitch;
+      const shouldReactivate =
+        voiceSettings.autoReactivate &&
+        lastVoiceChannel?.roomId === room.id &&
+        lastVoiceChannel.micOn === true;
+      if (switchedFromOtherRoom || shouldReactivate) setMicOn(true);
       setActiveRoomId(room.id);
       const data = await listRooms(sessionToken);
       const items = data.items ?? [];
@@ -713,6 +797,13 @@ export default function MainPage({ user, sessionToken, onUserChange }: MainPageP
                                     <span className="mp-member-name">
                                       {member.username}
                                     </span>
+                                    {speakingUserIds.has(`u_${member.userId}`) && (
+                                      <span
+                                        className="mp-speaking-dot"
+                                        title="正在说话"
+                                        aria-label="正在说话"
+                                      />
+                                    )}
                                     {member.userId === user.id && (
                                       <Button
                                         className="mp-member-leave"
@@ -764,13 +855,29 @@ export default function MainPage({ user, sessionToken, onUserChange }: MainPageP
                 trigger="hover"
               >
                 <Button
-                  className={`mp-side-voice-btn${micOn && micGain > 0 ? ' is-on' : ''}`}
+                  className={`mp-side-voice-btn${effectiveMicOn && micGain > 0 ? ' is-on' : ''}`}
                   theme="borderless"
                   type="tertiary"
-                  icon={micOn && micGain > 0 ? <IconMicrophone /> : <IconMicrophoneOff />}
-                  aria-label="麦克风音量"
-                  aria-pressed={micOn && micGain > 0}
+                  icon={effectiveMicOn && micGain > 0 ? <IconMicrophone /> : <IconMicrophoneOff />}
+                  aria-label={pttMode ? '按住说话' : '麦克风音量'}
+                  title={pttMode ? '按住说话（松开结束）' : '麦克风音量'}
+                  aria-pressed={effectiveMicOn && micGain > 0}
+                  onPointerDown={(event) => {
+                    if (!pttMode || event.button !== 0) return;
+                    event.preventDefault();
+                    setPttHeld(true);
+                  }}
+                  onPointerUp={() => {
+                    if (pttMode) setPttHeld(false);
+                  }}
+                  onPointerLeave={() => {
+                    if (pttMode) setPttHeld(false);
+                  }}
+                  onPointerCancel={() => {
+                    if (pttMode) setPttHeld(false);
+                  }}
                   onClick={() => {
+                    if (pttMode) return;
                     if (micOn && micGain > 0) setMicOn(false);
                     else if (micOn) setMicGain(1);
                     else setMicOn(true);
@@ -913,7 +1020,15 @@ export default function MainPage({ user, sessionToken, onUserChange }: MainPageP
                     onClick={() => Toast.info('暂不支持')}
                   />
                   <span className="mp-composer-spacer" />
-                  <span className="mp-composer-hint">Enter 发送</span>
+                  <span className="mp-composer-hint">
+                    {pttMode
+                      ? pttHeld
+                        ? '松开结束说话'
+                        : '按住空格键说话'
+                      : voiceGateMode === 'vad'
+                        ? '语音活动检测已开启'
+                        : 'Enter 发送'}
+                  </span>
                   <Button
                     className="mp-send-button"
                     theme="solid"
