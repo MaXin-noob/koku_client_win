@@ -289,7 +289,7 @@ export default function LoginPage({ onAuthenticated }: Props) {
         <section className="login-form-side">
           <div className="login-form">
             <div className="login-mobile-brand">
-              <img className="brand-mark" src="/icons/kuko-icon.svg" alt="" aria-hidden="true" />
+              <img className="brand-mark" src="/icons/kuko-icon.png" alt="" aria-hidden="true" />
               <span className="brand-name">KUKO</span>
             </div>
 
@@ -536,7 +536,7 @@ export default function LoginPage({ onAuthenticated }: Props) {
         <aside className="login-brand-side">
           <PeekGuard guard={hiding} />
           <div className="login-brand">
-            <img className="brand-mark" src="/icons/kuko-icon.svg" alt="" aria-hidden="true" />
+            <img className="brand-mark" src="/icons/kuko-icon.png" alt="" aria-hidden="true" />
             <div className="brand-text">
               <span className="brand-name">KUKO</span>
               <span className="brand-sub">Windows 客户端 · 开麦就聊</span>
