@@ -177,7 +177,7 @@ koku_client_win/
 ├── docs/
 │   └── windows-client-tech-research.md  # 技术实现路径调研
 ├── public/
-│   └── icons/kuko-icon.svg
+│   └── icons/kuko-icon.png
 ├── src/
 │   ├── App.tsx                     # 启动：会话恢复 / 自动登录 → LoginPage 或 MainPage
 │   ├── main.tsx
