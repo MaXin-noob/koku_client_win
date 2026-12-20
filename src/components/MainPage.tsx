@@ -3,6 +3,7 @@ import { Avatar, Button, Collapse, Dropdown, Empty, List, Modal, Popover, Spin, 
 import {
   IconChevronDown,
   IconChevronRight,
+  IconDownload,
   IconEmoji,
   IconExit,
   IconFile,
@@ -43,6 +44,14 @@ import VolumePopover from './VolumePopover';
 import UserCard from './UserCard';
 import MarkdownText from './MarkdownText';
 import { RtcVoiceSession, rtcErrorMessage, type RtcVoiceGateMode, type RtcVoiceStats } from '../rtcVoice';
+import { getCurrentWindow } from '@tauri-apps/api/window';
+import {
+  hideSpeakingOverlay,
+  initSpeakingOverlay,
+  pushSpeakingOverlay,
+  type SpeakingOverlayPayload,
+  type SpeakingOverlayUser,
+} from '../speakingOverlay';
 import {
   readLastVoiceChannelState,
   readVoiceSettings,
@@ -240,6 +249,61 @@ export default function MainPage({ user, sessionToken, onUserChange }: MainPageP
     window.addEventListener(VOICE_SETTINGS_EVENT, sync);
     return () => window.removeEventListener(VOICE_SETTINGS_EVENT, sync);
   }, []);
+
+  useEffect(() => {
+    void initSpeakingOverlay();
+    const onBeforeUnload = () => {
+      void hideSpeakingOverlay();
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    let disposed = false;
+    let unlistenClose: (() => void) | undefined;
+    void getCurrentWindow()
+      .onCloseRequested(async () => {
+        await hideSpeakingOverlay();
+      })
+      .then((unlisten) => {
+        if (disposed) unlisten();
+        else unlistenClose = unlisten;
+      })
+      .catch(() => {});
+    return () => {
+      disposed = true;
+      unlistenClose?.();
+      window.removeEventListener('beforeunload', onBeforeUnload);
+      void hideSpeakingOverlay();
+    };
+  }, []);
+
+  useEffect(() => {
+    const users: SpeakingOverlayUser[] = [];
+    for (const rtcUserId of speakingUserIds) {
+      const rawId = rtcUserId.startsWith('u_') ? rtcUserId.slice(2) : rtcUserId;
+      const member = roomMembers.find((item) => String(item.userId) === rawId);
+      if (!member || users.some((item) => item.userId === String(member.userId))) continue;
+      users.push({
+        userId: String(member.userId),
+        username: member.username,
+        avatar: member.avatar ?? '',
+      });
+      if (users.length >= 5) break;
+    }
+    const visible =
+      voiceSettings.speakingOverlayEnabled === true && Boolean(activeRoomId) && users.length > 0;
+    const payload: SpeakingOverlayPayload = {
+      visible,
+      side: voiceSettings.speakingOverlaySide,
+      users: visible ? users : [],
+      roomId: activeRoomId,
+    };
+    void pushSpeakingOverlay(payload);
+  }, [
+    speakingUserIds,
+    roomMembers,
+    activeRoomId,
+    voiceSettings.speakingOverlayEnabled,
+    voiceSettings.speakingOverlaySide,
+  ]);
 
   useEffect(() => {
     setAwayState(user.away ?? false);
@@ -1162,24 +1226,36 @@ export default function MainPage({ user, sessionToken, onUserChange }: MainPageP
                               />
                             </a>
                           ) : message.kind === 'file' && message.attachmentUrl ? (
-                            <a
-                              href={message.attachmentUrl}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="mp-message-file-card"
-                            >
-                              <IconFile size="small" />
-                              <span className="mp-message-file-info">
-                                <span className="mp-message-file-name">
-                                  {message.attachmentName || '附件'}
-                                </span>
-                                {formatFileSize(message.attachmentSize) && (
-                                  <span className="mp-message-file-size">
-                                    {formatFileSize(message.attachmentSize)}
+                            <div className="mp-message-file-row">
+                              <a
+                                href={message.attachmentUrl}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="mp-message-file-card"
+                              >
+                                <IconFile size="small" />
+                                <span className="mp-message-file-info">
+                                  <span className="mp-message-file-name">
+                                    {message.attachmentName || '附件'}
                                   </span>
-                                )}
-                              </span>
-                            </a>
+                                  {formatFileSize(message.attachmentSize) && (
+                                    <span className="mp-message-file-size">
+                                      {formatFileSize(message.attachmentSize)}
+                                    </span>
+                                  )}
+                                </span>
+                              </a>
+                              <a
+                                className="mp-message-download-btn"
+                                href={message.attachmentUrl}
+                                download={message.attachmentName || '附件'}
+                                title="下载附件"
+                                aria-label="下载附件"
+                                onClick={(event) => event.stopPropagation()}
+                              >
+                                <IconDownload size="small" />
+                              </a>
+                            </div>
                           ) : (
                             <div className="mp-message-text">{message.content}</div>
                           )}

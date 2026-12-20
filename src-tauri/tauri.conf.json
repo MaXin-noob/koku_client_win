@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "KUKO",
-  "version": "0.1.6",
+  "version": "0.1.7",
   "identifier": "com.kuko.client",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -17,6 +17,21 @@
         "height": 800,
         "minWidth": 960,
         "minHeight": 600
+      },
+      {
+        "label": "speaking-overlay",
+        "title": "KUKO 说话浮窗",
+        "url": "speaking-overlay.html",
+        "width": 208,
+        "height": 380,
+        "decorations": false,
+        "transparent": true,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "focus": false,
+        "resizable": false,
+        "visible": false,
+        "shadow": false
       }
     ],
     "security": {

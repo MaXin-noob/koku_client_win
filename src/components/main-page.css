@@ -815,6 +815,38 @@ img.mp-channel-room-icon {
   color: #a3afbd;
 }
 
+.mp-message-file-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  align-self: flex-start;
+  max-width: 100%;
+}
+
+.mp-message-file-row .mp-message-file-card {
+  min-width: 0;
+}
+
+.mp-message-download-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 28px;
+  width: 28px;
+  height: 28px;
+  border: 1px solid #dbe5ef;
+  border-radius: 8px;
+  background: #f8fbfe;
+  color: #7a8a9a;
+  text-decoration: none;
+}
+
+.mp-message-download-btn:hover {
+  border-color: #b9d6c9;
+  background: #f2faf6;
+  color: #00a870;
+}
+
 .mp-emoji-panel {
   display: grid;
   grid-template-columns: repeat(8, 28px);

@@ -1,12 +1,17 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Capability for the main window",
-  "windows": ["main"],
+  "description": "Capability for the main window and the speaking overlay",
+  "windows": ["main", "speaking-overlay"],
   "permissions": [
     "core:default",
     "opener:default",
     "updater:default",
-    "process:default"
+    "process:default",
+    "core:window:allow-show",
+    "core:window:allow-hide",
+    "core:window:allow-set-position",
+    "core:window:allow-set-ignore-cursor-events",
+    "core:window:allow-set-focusable"
   ]
 }
