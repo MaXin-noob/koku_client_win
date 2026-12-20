@@ -594,17 +594,17 @@ export default function MainPage({ user, sessionToken, onUserChange }: MainPageP
     return () => {
       cancelled = true;
     };
-  }, [activeRoomId, sessionToken, user.username, user.avatar]);
+  }, [activeRoomId, sessionToken, user.username, user.avatar, user.tag, adminOpen]);
 
   useEffect(() => {
     setRoomMembers((prev) =>
       prev.map((member) =>
         member.userId === user.id
-          ? { ...member, username: user.username, avatar: user.avatar }
+          ? { ...member, username: user.username, avatar: user.avatar, tag: user.tag }
           : member,
       ),
     );
-  }, [user.id, user.username, user.avatar]);
+  }, [user.id, user.username, user.avatar, user.tag]);
 
   const activeRoom = rooms.find((room) => room.id === activeRoomId) ?? null;
 
@@ -793,6 +793,11 @@ export default function MainPage({ user, sessionToken, onUserChange }: MainPageP
         onBack={() => setAdminOpen(false)}
         onAnnouncementChange={setAnnouncement}
         onServerNameChange={setServerName}
+        onUserTagChange={(userId, tag) =>
+          setRoomMembers((prev) =>
+            prev.map((member) => (member.userId === userId ? { ...member, tag } : member)),
+          )
+        }
       />
     );
   }
