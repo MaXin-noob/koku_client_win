@@ -1,18 +1,17 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Avatar, Button, Collapse, Empty, List, Modal, Popover, Spin, TextArea, Toast, Typography } from '@douyinfe/semi-ui';
+import { Avatar, Button, Collapse, Dropdown, Empty, List, Modal, Popover, Spin, TextArea, Toast, Typography } from '@douyinfe/semi-ui';
 import {
   IconChevronDown,
   IconChevronRight,
   IconEmoji,
   IconExit,
+  IconFile,
   IconImage,
   IconMicrophone,
   IconMicrophoneOff,
+  IconMoon,
   IconMuteStroked,
-  IconMore,
   IconPaperclip,
-  IconPlus,
-  IconSetting,
   IconSignal,
   IconUserGroup,
   IconVolume2,
@@ -30,7 +29,9 @@ import {
   listRooms,
   presenceWebSocketUrl,
   sendRoomMessage,
+  setAway,
   touchRoomPresence,
+  uploadChatAttachment,
   type ChatMessage,
   type KukoUser,
   type RoomListItem,
@@ -57,6 +58,13 @@ const AVATAR_BACKGROUNDS = [
   'linear-gradient(135deg, #f7cf9d 0%, #8a6b58 100%)',
   'linear-gradient(135deg, #efe8d8 0%, #d5b48f 100%)',
   'linear-gradient(135deg, #d9f1ff 0%, #70b8e9 100%)',
+];
+
+const CHAT_EMOJIS = [
+  '😀', '😄', '😂', '🤣', '😊', '😍', '😘', '😎',
+  '🤔', '🙃', '😅', '😭', '😡', '👍', '👎', '👏',
+  '🙏', '💪', '🎉', '❤️', '🔥', '✨', '✅', '❌',
+  '👀', '🤝', '🍻', '🎮', '🐱', '🐶', '🌙', '☀️',
 ];
 
 function initialOf(name: string) {
@@ -109,6 +117,13 @@ function formatMessageTime(createdAt: number) {
   return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
 }
 
+function formatFileSize(bytes?: number): string {
+  if (bytes === undefined || !Number.isFinite(bytes) || bytes < 0) return '';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+}
+
 function isImageRoomIcon(icon: string) {
   return /^https?:\/\//i.test(icon) || /^data:image\//i.test(icon);
 }
@@ -141,6 +156,9 @@ interface MainPageProps {
 
 export default function MainPage({ user, sessionToken, onUserChange }: MainPageProps) {
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsScrollToVoice, setSettingsScrollToVoice] = useState(false);
+  const [userMenuOpen, setUserMenuOpen] = useState(false);
+  const [away, setAwayState] = useState(user.away ?? false);
   const [adminOpen, setAdminOpen] = useState(false);
   const [rooms, setRooms] = useState<RoomListItem[]>([]);
   const [roomTotal, setRoomTotal] = useState(0);
@@ -160,6 +178,10 @@ export default function MainPage({ user, sessionToken, onUserChange }: MainPageP
   const [loadingEarlier, setLoadingEarlier] = useState(false);
   const [composerText, setComposerText] = useState('');
   const [sendingMessage, setSendingMessage] = useState(false);
+  const [emojiOpen, setEmojiOpen] = useState(false);
+  const [uploadingAttachment, setUploadingAttachment] = useState<'image' | 'file' | null>(null);
+  const imageInputRef = useRef<HTMLInputElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [micOn, setMicOn] = useState(() => readStoredFlag('kuko.micOn', true));
   const [micGain, setMicGain] = useState(() => readStoredNumber('kuko.micGain', 1));
   const [outputGain, setOutputGain] = useState(() => readStoredNumber('kuko.outputGain', 1));
@@ -205,10 +227,23 @@ export default function MainPage({ user, sessionToken, onUserChange }: MainPageP
   }, [memberVolumes]);
 
   useEffect(() => {
+    if (!settingsOpen || !settingsScrollToVoice) return;
+    const timer = window.setTimeout(() => {
+      document.getElementById('us-voice-section')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      setSettingsScrollToVoice(false);
+    }, 120);
+    return () => window.clearTimeout(timer);
+  }, [settingsOpen, settingsScrollToVoice]);
+
+  useEffect(() => {
     const sync = () => setVoiceSettings(readVoiceSettings());
     window.addEventListener(VOICE_SETTINGS_EVENT, sync);
     return () => window.removeEventListener(VOICE_SETTINGS_EVENT, sync);
   }, []);
+
+  useEffect(() => {
+    setAwayState(user.away ?? false);
+  }, [user.away]);
 
   useEffect(() => {
     if (!activeRoomId) return;
@@ -468,6 +503,8 @@ export default function MainPage({ user, sessionToken, onUserChange }: MainPageP
             counts?: Record<string, number>;
             roomId?: string;
             onlineCount?: number;
+            userId?: number;
+            away?: boolean;
           };
           if (message.type === 'presence_snapshot' && message.counts) {
             const counts = message.counts;
@@ -485,6 +522,16 @@ export default function MainPage({ user, sessionToken, onUserChange }: MainPageP
             setRooms((prev) =>
               prev.map((room) => (room.id === roomId ? { ...room, onlineCount } : room)),
             );
+          } else if (
+            message.type === 'away_update' &&
+            typeof message.userId === 'number' &&
+            typeof message.away === 'boolean'
+          ) {
+            const { userId, away: nextAway } = message;
+            setRoomMembers((prev) =>
+              prev.map((member) => (member.userId === userId ? { ...member, away: nextAway } : member)),
+            );
+            if (userId === user.id) setAwayState(nextAway);
           }
         } catch {
           // 忽略无法解析的消息
@@ -655,6 +702,25 @@ export default function MainPage({ user, sessionToken, onUserChange }: MainPageP
     }
   };
 
+  const handleSelectEmoji = (emoji: string) => {
+    setComposerText((prev) => `${prev}${emoji}`);
+    setEmojiOpen(false);
+  };
+
+  const handleAttachmentChange = async (file: File | undefined, kind: 'image' | 'file') => {
+    if (!file || !activeRoomId || uploadingAttachment) return;
+    setUploadingAttachment(kind);
+    try {
+      const data = await uploadChatAttachment(sessionToken, activeRoomId, file, kind);
+      scrollAnchorRef.current = 'bottom';
+      setMessages((prev) => [...prev, data.message]);
+    } catch (error) {
+      Toast.error(friendlyError(error));
+    } finally {
+      setUploadingAttachment(null);
+    }
+  };
+
   const handleEnterRoom = async (room: RoomListItem) => {
     if (enteringRoomId) return;
     const previousRoomId = activeRoomId;
@@ -700,6 +766,25 @@ export default function MainPage({ user, sessionToken, onUserChange }: MainPageP
     }
   };
 
+  const handleToggleAway = async () => {
+    const next = !away;
+    setAwayState(next);
+    setRoomMembers((prev) =>
+      prev.map((member) => (member.userId === user.id ? { ...member, away: next } : member)),
+    );
+    try {
+      await setAway(sessionToken, next);
+      onUserChange({ ...user, away: next });
+      Toast.success(next ? '已设为暂离' : '已取消暂离');
+    } catch (error) {
+      setAwayState(!next);
+      setRoomMembers((prev) =>
+        prev.map((member) => (member.userId === user.id ? { ...member, away: !next } : member)),
+      );
+      Toast.error(friendlyError(error));
+    }
+  };
+
   if (adminOpen) {
     return (
       <AdminPage
@@ -718,41 +803,9 @@ export default function MainPage({ user, sessionToken, onUserChange }: MainPageP
   return (
     <div className="mp-shell">
       <div className="mp-body">
-        <nav className="mp-rail" aria-label="服务器选择">
-          <img className="mp-rail-logo" src="/icons/kuko-icon.svg" alt="" aria-hidden="true" />
-          <span className="mp-rail-rule" aria-hidden="true" />
-          <button type="button" className="mp-rail-server is-active" aria-label="服务器 S">
-            S
-          </button>
-          <button type="button" className="mp-rail-server" aria-label="服务器 G">
-            G
-          </button>
-          <button type="button" className="mp-rail-server" aria-label="服务器 T">
-            T
-          </button>
-          <button type="button" className="mp-rail-server mp-rail-add" aria-label="添加服务器">
-            <IconPlus size="small" />
-          </button>
-          <span className="mp-rail-spacer" aria-hidden="true" />
-          <button type="button" className="mp-rail-more" aria-label="更多">
-            <IconMore size="small" />
-          </button>
-        </nav>
-
         <aside className="mp-sidebar">
           <div className="mp-side-head">
             <span className="mp-side-heading">{serverName.trim() || '服务器'}</span>
-            {user.isAdmin === true && (
-              <Button
-                className="mp-icon-button"
-                theme="borderless"
-                type="tertiary"
-                icon={<IconMore />}
-                aria-label="服务器设置"
-                title="服务器设置"
-                onClick={() => setAdminOpen(true)}
-              />
-            )}
           </div>
 
           <div className="mp-connection-card">
@@ -872,7 +925,13 @@ export default function MainPage({ user, sessionToken, onUserChange }: MainPageP
                                       <span className="mp-member-name">
                                         {member.username}
                                       </span>
-                                      {speakingUserIds.has(`u_${member.userId}`) && (
+                                      {(member.userId === user.id ? away : Boolean(member.away)) && (
+                                        <span className="mp-member-away" title="暂离中">
+                                          离开
+                                        </span>
+                                      )}
+                                      {speakingUserIds.has(`u_${member.userId}`) &&
+                                        !(member.userId === user.id ? away : Boolean(member.away)) && (
                                         <span
                                           className="mp-speaking-dot"
                                           title="正在说话"
@@ -908,19 +967,59 @@ export default function MainPage({ user, sessionToken, onUserChange }: MainPageP
           </div>
 
           <div className="mp-side-footer">
-            <Avatar
-              size="default"
-              src={user.avatar?.trim() || undefined}
-              style={{ background: AVATAR_BACKGROUNDS[0] }}
-              className="mp-side-avatar"
+            <Dropdown
+              trigger="click"
+              position="topLeft"
+              visible={userMenuOpen}
+              onVisibleChange={setUserMenuOpen}
+              render={
+                <Dropdown.Menu className="mp-user-menu">
+                  <Dropdown.Item
+                    onClick={() => {
+                      setUserMenuOpen(false);
+                      if (user.isAdmin === true) setAdminOpen(true);
+                      else Toast.warning('没有权限，仅管理员可设置服务器');
+                    }}
+                  >
+                    服务器设置
+                  </Dropdown.Item>
+                  <Dropdown.Item
+                    onClick={() => {
+                      setUserMenuOpen(false);
+                      setSettingsScrollToVoice(true);
+                      setSettingsOpen(true);
+                    }}
+                  >
+                    语音设置
+                  </Dropdown.Item>
+                  <Dropdown.Item
+                    onClick={() => {
+                      setUserMenuOpen(false);
+                      setSettingsScrollToVoice(false);
+                      setSettingsOpen(true);
+                    }}
+                  >
+                    个人设置
+                  </Dropdown.Item>
+                </Dropdown.Menu>
+              }
             >
-              {avatarInitial}
-            </Avatar>
+              <span className="mp-side-avatar-trigger" role="button" tabIndex={0} aria-label="打开用户菜单">
+                <Avatar
+                  size="default"
+                  src={user.avatar?.trim() || undefined}
+                  style={{ background: AVATAR_BACKGROUNDS[0] }}
+                  className="mp-side-avatar"
+                >
+                  {avatarInitial}
+                </Avatar>
+              </span>
+            </Dropdown>
             <div className="mp-side-user">
               <div className="mp-side-username">{displayName}</div>
               <div className="mp-side-status">
-                <i className="mp-dot" aria-hidden="true" />
-                在线
+                <i className={`mp-dot${away ? ' away' : ''}`} aria-hidden="true" />
+                {away ? '离开中' : '在线'}
               </div>
             </div>
             <div className="mp-side-actions">
@@ -988,12 +1087,14 @@ export default function MainPage({ user, sessionToken, onUserChange }: MainPageP
               </VolumePopover>
             </div>
             <Button
-              className="mp-side-setting"
+              className={`mp-side-away${away ? ' is-away' : ''}`}
               theme="borderless"
               type="tertiary"
-              icon={<IconSetting />}
-              aria-label="设置"
-              onClick={() => setSettingsOpen(true)}
+              icon={<IconMoon />}
+              aria-label={away ? '取消暂离' : '暂离'}
+              title={away ? '离开中，点击取消暂离' : '点击暂离'}
+              aria-pressed={away}
+              onClick={() => void handleToggleAway()}
             />
           </div>
         </aside>
@@ -1042,7 +1143,41 @@ export default function MainPage({ user, sessionToken, onUserChange }: MainPageP
                             <span className="mp-message-name">{message.username}</span>
                             <span className="mp-message-time">{formatMessageTime(message.createdAt)}</span>
                           </div>
-                          <div className="mp-message-text">{message.content}</div>
+                          {message.kind === 'image' && message.attachmentUrl ? (
+                            <a
+                              href={message.attachmentUrl}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="mp-message-image-link"
+                            >
+                              <img
+                                src={message.attachmentUrl}
+                                alt={message.attachmentName || '图片'}
+                                className="mp-message-image"
+                              />
+                            </a>
+                          ) : message.kind === 'file' && message.attachmentUrl ? (
+                            <a
+                              href={message.attachmentUrl}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="mp-message-file-card"
+                            >
+                              <IconFile size="small" />
+                              <span className="mp-message-file-info">
+                                <span className="mp-message-file-name">
+                                  {message.attachmentName || '附件'}
+                                </span>
+                                {formatFileSize(message.attachmentSize) && (
+                                  <span className="mp-message-file-size">
+                                    {formatFileSize(message.attachmentSize)}
+                                  </span>
+                                )}
+                              </span>
+                            </a>
+                          ) : (
+                            <div className="mp-message-text">{message.content}</div>
+                          )}
                         </div>
                       </div>
                     ))}
@@ -1071,13 +1206,36 @@ export default function MainPage({ user, sessionToken, onUserChange }: MainPageP
                   disabled={sendingMessage || !activeRoomId}
                 />
                 <div className="mp-composer-tools">
-                  <Button
-                    className="mp-composer-icon"
-                    theme="borderless"
-                    type="tertiary"
-                    icon={<IconEmoji />}
-                    aria-label="表情"
-                  />
+                  <Popover
+                    trigger="click"
+                    position="topLeft"
+                    visible={emojiOpen}
+                    onVisibleChange={setEmojiOpen}
+                    content={
+                      <div className="mp-emoji-panel" role="listbox" aria-label="选择表情">
+                        {CHAT_EMOJIS.map((emoji) => (
+                          <button
+                            type="button"
+                            key={emoji}
+                            className="mp-emoji-item"
+                            aria-label={`表情 ${emoji}`}
+                            onClick={() => handleSelectEmoji(emoji)}
+                          >
+                            {emoji}
+                          </button>
+                        ))}
+                      </div>
+                    }
+                  >
+                    <Button
+                      className="mp-composer-icon"
+                      theme="borderless"
+                      type="tertiary"
+                      icon={<IconEmoji />}
+                      aria-label="表情"
+                      title="表情"
+                    />
+                  </Popover>
                   <Button
                     className="mp-composer-icon"
                     theme="borderless"
@@ -1085,7 +1243,9 @@ export default function MainPage({ user, sessionToken, onUserChange }: MainPageP
                     icon={<IconPaperclip />}
                     aria-label="附件"
                     title="附件"
-                    onClick={() => Toast.info('暂不支持')}
+                    loading={uploadingAttachment === 'file'}
+                    disabled={!activeRoomId || uploadingAttachment !== null}
+                    onClick={() => fileInputRef.current?.click()}
                   />
                   <Button
                     className="mp-composer-icon"
@@ -1094,7 +1254,32 @@ export default function MainPage({ user, sessionToken, onUserChange }: MainPageP
                     icon={<IconImage />}
                     aria-label="图片"
                     title="图片"
-                    onClick={() => Toast.info('暂不支持')}
+                    loading={uploadingAttachment === 'image'}
+                    disabled={!activeRoomId || uploadingAttachment !== null}
+                    onClick={() => imageInputRef.current?.click()}
+                  />
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    style={{ display: 'none' }}
+                    aria-label="选择附件"
+                    onChange={(event) => {
+                      const file = event.target.files?.[0];
+                      event.target.value = '';
+                      if (file) void handleAttachmentChange(file, 'file');
+                    }}
+                  />
+                  <input
+                    ref={imageInputRef}
+                    type="file"
+                    accept="image/jpeg,image/png,image/gif,image/webp"
+                    style={{ display: 'none' }}
+                    aria-label="选择图片"
+                    onChange={(event) => {
+                      const file = event.target.files?.[0];
+                      event.target.value = '';
+                      if (file) void handleAttachmentChange(file, 'image');
+                    }}
                   />
                   <span className="mp-composer-spacer" />
                   <span className="mp-composer-hint">
@@ -1183,7 +1368,10 @@ export default function MainPage({ user, sessionToken, onUserChange }: MainPageP
         className="us-settings-modal"
         title="用户设置"
         visible={settingsOpen}
-        onCancel={() => setSettingsOpen(false)}
+        onCancel={() => {
+          setSettingsOpen(false);
+          setSettingsScrollToVoice(false);
+        }}
         footer={null}
         maskClosable
         width={760}

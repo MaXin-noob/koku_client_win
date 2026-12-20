@@ -11,6 +11,7 @@ export interface KukoUser {
   createdAt: number;
   isAdmin?: boolean;
   tag?: string;
+  away?: boolean;
 }
 
 export interface LoginResponse {
@@ -70,6 +71,29 @@ export interface AdminChannelUpdatePayload {
   description?: string;
 }
 
+export interface StorageFile {
+  key: string;
+  url: string;
+  size: number;
+  lastModified: number;
+}
+
+export interface StorageOverview {
+  items: StorageFile[];
+  total: number;
+  totalSize: number;
+  oldCount: number;
+  oldSize: number;
+  oldDays: number;
+}
+
+export interface StorageCleanupResult {
+  deleted: number;
+  freedBytes: number;
+  scanned: number;
+  cutoff: number;
+}
+
 /** GET /api/rooms/{roomId}/members 的成员项。 */
 export interface RoomMember {
   userId: number;
@@ -79,6 +103,7 @@ export interface RoomMember {
   roles?: Array<{ id: number; name: string; priority: number }>;
   permissions?: string[];
   tag?: string;
+  away?: boolean;
 }
 
 export interface ChatMessage {
@@ -89,6 +114,10 @@ export interface ChatMessage {
   avatar: string;
   content: string;
   createdAt: number;
+  kind?: 'text' | 'image' | 'file';
+  attachmentUrl?: string;
+  attachmentName?: string;
+  attachmentSize?: number;
 }
 
 export interface RtcTokenCapabilities {
@@ -136,6 +165,13 @@ const FRIENDLY: Record<string, string> = {
   INVALID_AVATAR_TYPE: '仅支持 JPEG、PNG、GIF、WebP 图片',
   AVATAR_STORAGE_ERROR: '头像存储服务出错，请稍后再试',
   AVATAR_STORAGE_NOT_CONFIGURED: '头像存储服务未配置',
+  CHAT_ATTACHMENT_TOO_LARGE: '附件不能超过 20 MiB',
+  INVALID_CHAT_ATTACHMENT_TYPE: '仅支持 JPEG、PNG、GIF、WebP 图片',
+  CHAT_ATTACHMENT_STORAGE_ERROR: '附件存储服务出错，请稍后再试',
+  CHAT_ATTACHMENT_STORAGE_NOT_CONFIGURED: '附件存储服务未配置',
+  STORAGE_NOT_CONFIGURED: '存储服务未配置',
+  STORAGE_FILE_NOT_FOUND: '文件不存在或已被删除',
+  STORAGE_CLEANUP_PARTIAL: '部分文件清理失败，请稍后再试',
   VOICE_NOT_ALLOWED: '没有语音权限，无法连接语音',
   RTC_NOT_CONFIGURED: '语音服务未配置，请联系管理员',
   RTC_API_ERROR: '语音服务暂时不可用，请稍后再试',
@@ -215,6 +251,14 @@ export function updateMe(sessionToken: string, payload: UpdateMePayload): Promis
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${sessionToken}` },
     body: JSON.stringify(payload),
+  });
+}
+
+export function setAway(sessionToken: string, away: boolean): Promise<{ away: boolean }> {
+  return request<{ away: boolean }>('/api/me/away', {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${sessionToken}` },
+    body: JSON.stringify({ away }),
   });
 }
 
@@ -328,6 +372,25 @@ export function sendRoomMessage(
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${sessionToken}` },
     body: JSON.stringify({ content }),
   });
+}
+
+export function uploadChatAttachment(
+  sessionToken: string,
+  roomId: string,
+  file: File,
+  kind: 'image' | 'file',
+): Promise<{ message: ChatMessage }> {
+  const form = new FormData();
+  form.append('file', file);
+  form.append('kind', kind);
+  return request<{ message: ChatMessage }>(
+    `/api/rooms/${encodeURIComponent(roomId)}/messages/attachment`,
+    {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${sessionToken}` },
+      body: form,
+    },
+  );
 }
 
 export function getRtcToken(sessionToken: string, roomId: string): Promise<RtcTokenResponse> {
@@ -458,6 +521,32 @@ export function deleteAdminChannel(sessionToken: string, channelId: string): Pro
     method: 'DELETE',
     headers: { Authorization: `Bearer ${sessionToken}` },
   });
+}
+
+export function listAdminStorageFiles(sessionToken: string): Promise<StorageOverview> {
+  return request<StorageOverview>('/api/admin/storage/files', {
+    headers: { Authorization: `Bearer ${sessionToken}` },
+  });
+}
+
+export function cleanupAdminStorage(sessionToken: string): Promise<StorageCleanupResult> {
+  return request<StorageCleanupResult>('/api/admin/storage/cleanup', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${sessionToken}` },
+  });
+}
+
+export function deleteAdminStorageFile(
+  sessionToken: string,
+  key: string,
+): Promise<{ deleted: true; key: string }> {
+  return request<{ deleted: true; key: string }>(
+    `/api/admin/storage/file?key=${encodeURIComponent(key)}`,
+    {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${sessionToken}` },
+    },
+  );
 }
 
 /** 把接口错误翻译成页面上的中文提示。 */

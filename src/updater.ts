@@ -3,6 +3,7 @@ import { relaunch } from '@tauri-apps/plugin-process';
 import { Modal, Toast } from '@douyinfe/semi-ui';
 
 let autoCheckStarted = false;
+const UPDATE_TOAST_ID = 'kuko-updater-progress';
 
 function isTauriRuntime(): boolean {
   return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
@@ -25,7 +26,11 @@ export async function checkForUpdates(): Promise<void> {
       cancelText: '暂不更新',
       onOk: async () => {
         try {
-          Toast.info(`发现新版本 v${update.version}，正在下载安装…`);
+          Toast.info({
+            id: UPDATE_TOAST_ID,
+            content: `正在下载新版本 v${update.version}… 0%`,
+            duration: 0,
+          });
           let downloaded = 0;
           let total = 0;
           let lastPercent = -1;
@@ -39,17 +44,22 @@ export async function checkForUpdates(): Promise<void> {
                 const percent = Math.min(100, Math.round((downloaded / total) * 100));
                 if (percent !== lastPercent) {
                   lastPercent = percent;
-                  Toast.info(`正在下载新版本 v${update.version}… ${percent}%`);
+                  Toast.info({
+                    id: UPDATE_TOAST_ID,
+                    content: `正在下载新版本 v${update.version}… ${percent}%`,
+                    duration: 0,
+                  });
                 }
               }
             } else if (event.event === 'Finished') {
-              Toast.info('更新包下载完成，正在安装…');
+              Toast.info({ id: UPDATE_TOAST_ID, content: '更新包下载完成，正在安装…', duration: 0 });
             }
           });
 
-          Toast.success('更新已安装，正在重启应用…');
+          Toast.success({ id: UPDATE_TOAST_ID, content: '更新已安装，正在重启应用…' });
           await relaunch();
         } catch (error) {
+          Toast.close(UPDATE_TOAST_ID);
           console.warn('[updater] 检查或安装更新失败:', error);
         }
       },

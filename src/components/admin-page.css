@@ -236,3 +236,52 @@
   white-space: nowrap;
   color: var(--mp-text-2);
 }
+
+.ad-storage-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.ad-storage-counts {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ad-storage-total {
+  color: var(--mp-text);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.ad-storage-old {
+  color: var(--mp-text-3);
+  font-size: 12px;
+}
+
+.ad-storage-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ad-storage-table td:first-child {
+  max-width: 420px;
+}
+
+.ad-storage-key {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--mp-green-deep);
+  font-size: 12px;
+  text-decoration: none;
+}
+
+a.ad-storage-key:hover {
+  text-decoration: underline;
+}

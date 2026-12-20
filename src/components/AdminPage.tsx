@@ -1,12 +1,15 @@
 import { useEffect, useRef, useState, type ChangeEvent } from 'react';
 import { Button, Input, Modal, Tag, TextArea, Toast } from '@douyinfe/semi-ui';
-import type { AdminChannel, KukoUser } from '../api';
+import type { AdminChannel, KukoUser, StorageFile } from '../api';
 import {
+  cleanupAdminStorage,
   createAdminChannel,
   deleteAdminChannel,
+  deleteAdminStorageFile,
   friendlyError,
   getServerSettings,
   listAdminChannels,
+  listAdminStorageFiles,
   listAdminUsers,
   reorderAdminChannels,
   setUserAdmin,
@@ -26,7 +29,15 @@ interface AdminPageProps {
   onServerNameChange?: (serverName: string) => void;
 }
 
-type AdminTab = 'channels' | 'users' | 'announcement';
+type AdminTab = 'channels' | 'users' | 'announcement' | 'storage';
+
+function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+  return `${(bytes / 1024 / 1024 / 1024).toFixed(1)} GB`;
+}
 
 export default function AdminPage({
   user,
@@ -68,6 +79,17 @@ export default function AdminPage({
   const [announcementLoading, setAnnouncementLoading] = useState(true);
   const [announcementError, setAnnouncementError] = useState('');
   const [announcementSaving, setAnnouncementSaving] = useState(false);
+
+  const [storageItems, setStorageItems] = useState<StorageFile[]>([]);
+  const [storageTotal, setStorageTotal] = useState(0);
+  const [storageTotalSize, setStorageTotalSize] = useState(0);
+  const [storageOldCount, setStorageOldCount] = useState(0);
+  const [storageOldSize, setStorageOldSize] = useState(0);
+  const [storageOldDays, setStorageOldDays] = useState(60);
+  const [storageLoading, setStorageLoading] = useState(false);
+  const [storageError, setStorageError] = useState('');
+  const [storageCleaning, setStorageCleaning] = useState(false);
+  const [storageDeletingKey, setStorageDeletingKey] = useState<string | null>(null);
 
   const loadChannels = async () => {
     setChannelsLoading(true);
@@ -116,8 +138,69 @@ export default function AdminPage({
 
   useEffect(() => {
     if (tab === 'announcement') void loadAnnouncement();
+    if (tab === 'storage') void loadStorage();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tab]);
+
+  const loadStorage = async () => {
+    setStorageLoading(true);
+    setStorageError('');
+    try {
+      const result = await listAdminStorageFiles(sessionToken);
+      setStorageItems(result.items ?? []);
+      setStorageTotal(result.total ?? 0);
+      setStorageTotalSize(result.totalSize ?? 0);
+      setStorageOldCount(result.oldCount ?? 0);
+      setStorageOldSize(result.oldSize ?? 0);
+      setStorageOldDays(result.oldDays ?? 60);
+    } catch (error) {
+      setStorageError(friendlyError(error));
+    } finally {
+      setStorageLoading(false);
+    }
+  };
+
+  const handleCleanupStorage = () => {
+    Modal.confirm({
+      title: '清理 60 天前的文件',
+      content: `将清理 ${storageOldCount} 个文件，释放 ${formatBytes(storageOldSize)}。此操作不可撤销。`,
+      okText: '确认清理',
+      cancelText: '取消',
+      onOk: async () => {
+        setStorageCleaning(true);
+        try {
+          const result = await cleanupAdminStorage(sessionToken);
+          Toast.success(`已清理 ${result.deleted} 个文件，释放 ${formatBytes(result.freedBytes)}`);
+          await loadStorage();
+        } catch (error) {
+          Toast.error(friendlyError(error));
+        } finally {
+          setStorageCleaning(false);
+        }
+      },
+    });
+  };
+
+  const handleDeleteStorageFile = (file: StorageFile) => {
+    Modal.confirm({
+      title: '删除文件',
+      content: `确定删除「${file.key}」吗？此操作不可撤销。`,
+      okText: '确认删除',
+      cancelText: '取消',
+      onOk: async () => {
+        setStorageDeletingKey(file.key);
+        try {
+          await deleteAdminStorageFile(sessionToken, file.key);
+          Toast.success('文件已删除');
+          await loadStorage();
+        } catch (error) {
+          Toast.error(friendlyError(error));
+        } finally {
+          setStorageDeletingKey(null);
+        }
+      },
+    });
+  };
 
   const handleSaveServerSettings = async () => {
     const name = serverName.trim();
@@ -373,6 +456,15 @@ export default function AdminPage({
           >
             服务器设置
           </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === 'storage'}
+            className={`ad-tab${tab === 'storage' ? ' is-active' : ''}`}
+            onClick={() => setTab('storage')}
+          >
+            存储设置
+          </button>
         </div>
 
         {tab === 'channels' ? (
@@ -611,7 +703,7 @@ export default function AdminPage({
               </table>
             )}
           </section>
-        ) : (
+        ) : tab === 'announcement' ? (
           <section className="ad-panel" aria-label="服务器设置">
             <div className="ad-hint">服务器名称显示在左上角；服务器公告会显示在左侧服务器连接卡上，留空则显示“暂无公告”。</div>
             {announcementError && <div className="ad-error">{announcementError}</div>}
@@ -667,6 +759,92 @@ export default function AdminPage({
                   </Button>
                 </div>
               </>
+            )}
+          </section>
+        ) : (
+          <section className="ad-panel" aria-label="存储设置">
+            <div className="ad-storage-summary">
+              <div className="ad-storage-counts">
+                <span className="ad-storage-total">
+                  共 {storageTotal} 个文件 · {formatBytes(storageTotalSize)}
+                </span>
+                <span className="ad-storage-old">
+                  {storageOldDays} 天前：{storageOldCount} 个 / {formatBytes(storageOldSize)}
+                </span>
+              </div>
+              <div className="ad-storage-actions">
+                <Button
+                  theme="borderless"
+                  type="tertiary"
+                  disabled={storageLoading}
+                  onClick={() => void loadStorage()}
+                >
+                  刷新
+                </Button>
+                <Button
+                  theme="solid"
+                  type="danger"
+                  loading={storageCleaning}
+                  disabled={storageLoading || storageOldCount === 0 || storageCleaning}
+                  onClick={handleCleanupStorage}
+                >
+                  一键清理 60 天前文件
+                </Button>
+              </div>
+            </div>
+            {storageError && <div className="ad-error">{storageError}</div>}
+            {storageLoading ? (
+              <div className="ad-muted">加载中…</div>
+            ) : storageItems.length === 0 ? (
+              <div className="ad-muted">暂无文件</div>
+            ) : (
+              <table className="ad-table ad-storage-table">
+                <thead>
+                  <tr>
+                    <th>文件</th>
+                    <th>大小</th>
+                    <th>最后修改时间</th>
+                    <th className="ad-col-actions">操作</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {storageItems.map((file) => (
+                    <tr key={file.key}>
+                      <td>
+                        {file.url ? (
+                          <a
+                            className="ad-storage-key"
+                            href={file.url}
+                            target="_blank"
+                            rel="noreferrer"
+                            title={file.key}
+                          >
+                            {file.key}
+                          </a>
+                        ) : (
+                          <span className="ad-storage-key" title={file.key}>
+                            {file.key}
+                          </span>
+                        )}
+                      </td>
+                      <td>{formatBytes(file.size)}</td>
+                      <td>{new Date(file.lastModified * 1000).toLocaleString()}</td>
+                      <td className="ad-col-actions">
+                        <Button
+                          size="small"
+                          theme="borderless"
+                          type="danger"
+                          loading={storageDeletingKey === file.key}
+                          disabled={storageDeletingKey !== null || storageCleaning}
+                          onClick={() => handleDeleteStorageFile(file)}
+                        >
+                          删除
+                        </Button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             )}
           </section>
         )}

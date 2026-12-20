@@ -287,7 +287,7 @@ export default function UserSettingsPage({
             </div>
           </section>
 
-          <section className="us-section us-voice-section">
+          <section id="us-voice-section" className="us-section us-voice-section">
             <h3 className="us-section-title">语音</h3>
             <h4 className="us-voice-heading">麦克风</h4>
             <div className="us-field-row">

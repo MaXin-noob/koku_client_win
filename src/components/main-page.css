@@ -100,84 +100,10 @@
   display: flex;
 }
 
-/* 最左：服务器选择竖栏 */
-
-.mp-rail {
-  flex: 0 0 56px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 8px;
-  padding: 9px 0 8px;
-  background: #ecf1f7;
-  border-right: 1px solid var(--mp-line);
-}
-
-.mp-rail-logo {
-  width: 30px;
-  height: 30px;
-  border-radius: 9px;
-  display: block;
-}
-
-.mp-rail-rule {
-  width: 26px;
-  height: 1px;
-  background: #ced9e6;
-  margin: 3px 0 5px;
-}
-
-.mp-rail-server {
-  width: 36px;
-  height: 36px;
-  padding: 0;
-  border: 0;
-  border-radius: 10px;
-  background: #dde6f0;
-  color: #4f5f72;
-  font-size: 15px;
-  font-weight: 700;
-  line-height: 1;
-  font-family: inherit;
-  cursor: default;
-}
-
-.mp-rail-server.is-active {
-  background: var(--mp-green);
-  color: #fff;
-  box-shadow: 0 0 0 2px #fff, 0 3px 8px rgba(0, 180, 42, 0.28);
-}
-
-.mp-rail-add {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: transparent;
-  border: 1px dashed #aab9c9;
-  color: #7c8c9e;
-}
-
-.mp-rail-spacer {
-  flex: 1 1 auto;
-}
-
-.mp-rail-more {
-  width: 30px;
-  height: 30px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border: 0;
-  border-radius: 8px;
-  background: transparent;
-  color: #7c8c9e;
-  padding: 0;
-}
-
 /* 第二栏：服务器 / 频道列表 */
 
 .mp-sidebar {
-  flex: 0 0 248px;
+  flex: 0 0 270px;
   min-width: 0;
   display: flex;
   flex-direction: column;
@@ -476,6 +402,16 @@ img.mp-channel-room-icon {
   text-overflow: ellipsis;
 }
 
+.mp-member-away {
+  flex: 0 0 auto;
+  font-size: 11px;
+  line-height: 16px;
+  padding: 0 6px;
+  border-radius: 8px;
+  color: #b7791f;
+  background: #fdf3e2;
+}
+
 .mp-speaking-dot {
   flex: none;
   width: 7px;
@@ -549,6 +485,16 @@ img.mp-channel-room-icon {
   font-size: 22px;
 }
 
+.mp-side-avatar-trigger {
+  flex: none;
+  display: inline-flex;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  cursor: pointer;
+}
+
 .mp-side-user {
   min-width: 0;
   flex: 1 1 auto;
@@ -579,19 +525,33 @@ img.mp-channel-room-icon {
   box-shadow: none;
 }
 
-.mp-side-setting.semi-button {
+.mp-dot.away {
+  background: #f0ad1f;
+  box-shadow: 0 0 0 3px rgba(240, 173, 31, 0.16);
+}
+
+.mp-side-status .mp-dot.away {
+  background: #f0ad1f;
+}
+
+.mp-side-away.semi-button {
   flex: none;
-  width: 30px;
-  height: 30px;
+  width: 28px;
+  height: 28px;
   padding: 0;
-  border-radius: 50%;
+  border-radius: 8px;
   color: var(--mp-text-3);
   background: transparent;
 }
 
-.mp-side-setting.semi-button:hover {
+.mp-side-away.semi-button:hover {
   color: var(--mp-text-2);
   background: #eef4f8;
+}
+
+.mp-side-away.semi-button.is-away {
+  color: var(--mp-green-deep);
+  background: var(--mp-green-soft);
 }
 
 .mp-side-actions {
@@ -803,6 +763,81 @@ img.mp-channel-room-icon {
   word-break: break-word;
 }
 
+.mp-message-image-link {
+  display: inline-block;
+  align-self: flex-start;
+  max-width: 260px;
+  line-height: 0;
+}
+
+.mp-message-image {
+  display: block;
+  max-width: 100%;
+  max-height: 260px;
+  border-radius: 12px;
+  object-fit: contain;
+}
+
+.mp-message-file-card {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  align-self: flex-start;
+  max-width: 100%;
+  padding: 8px 12px;
+  border: 1px solid #dbe5ef;
+  border-radius: 12px;
+  background: #f8fbfe;
+  color: #303e4e;
+  text-decoration: none;
+}
+
+.mp-message-file-card:hover {
+  border-color: #b9d6c9;
+  background: #f2faf6;
+}
+
+.mp-message-file-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.mp-message-file-name {
+  font-size: 13px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.mp-message-file-size {
+  font-size: 11px;
+  color: #a3afbd;
+}
+
+.mp-emoji-panel {
+  display: grid;
+  grid-template-columns: repeat(8, 28px);
+  gap: 2px;
+  padding: 6px;
+}
+
+.mp-emoji-item {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.mp-emoji-item:hover {
+  background: #eef4f9;
+}
+
 .mp-composer {
   position: relative;
   flex: none;
@@ -964,7 +999,7 @@ img.mp-channel-room-icon {
 /* ---------- 最右：频道信息栏 ---------- */
 
 .mp-info {
-  flex: 0 0 290px;
+  flex: 0 0 320px;
   min-width: 0;
   overflow: hidden;
   padding: 13px 14px;
