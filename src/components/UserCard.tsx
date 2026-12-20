@@ -1,4 +1,4 @@
-import { Avatar, Slider } from '@douyinfe/semi-ui';
+import { Avatar, Button, Slider } from '@douyinfe/semi-ui';
 import type { RoomMember } from '../api';
 import './user-card.css';
 
@@ -9,6 +9,8 @@ interface UserCardProps {
   /** 个人音量（0–2，0 = 单独静音），缺省 1。 */
   volume?: number;
   onVolume?: (v: number) => void;
+  /** 戳一戳这个人（右上角按钮）；不传则不显示，自己的卡片也不显示。 */
+  onPoke?: () => void;
 }
 
 const PERMISSION_LABELS: Record<string, string> = {
@@ -37,7 +39,14 @@ function avatarInitial(name: string): string {
 }
 
 /** 悬停成员时显示的用户资料卡（参考 huixiang UserCard 的布局）。 */
-export default function UserCard({ member, channelName, isMe = false, volume = 1, onVolume }: UserCardProps) {
+export default function UserCard({
+  member,
+  channelName,
+  isMe = false,
+  volume = 1,
+  onVolume,
+  onPoke,
+}: UserCardProps) {
   const tag = member.tag?.trim() ?? '';
   const roleNames = (member.roles ?? []).map((role) => role.name).filter((name) => name.trim().length > 0);
   const pct = Math.round(Math.min(2, Math.max(0, volume)) * 100);
@@ -63,6 +72,19 @@ export default function UserCard({ member, channelName, isMe = false, volume = 1
             {tag && <span className="uc-badge uc-tag-badge">{tag}</span>}
           </div>
         </div>
+        {!isMe && onPoke && (
+          <Button
+            htmlType="button"
+            className="uc-poke"
+            onClick={(event) => {
+              event.stopPropagation();
+              onPoke();
+            }}
+            title="戳一戳"
+          >
+            戳一戳
+          </Button>
+        )}
       </div>
 
       <dl className="user-card-rows">

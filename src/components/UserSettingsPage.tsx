@@ -9,6 +9,7 @@ import {
   type AudioDeviceOption,
   type VoiceSettings,
 } from '../voiceSettings';
+import { POKE_TEXT_MAX, readPokeText, savePokeText } from '../pokeSettings';
 import './user-settings.css';
 
 const USERNAME_RE = /^[A-Za-z0-9_.-]{3,32}$/;
@@ -49,6 +50,7 @@ export default function UserSettingsPage({
   const [passwordError, setPasswordError] = useState('');
   const fileRef = useRef<HTMLInputElement | null>(null);
   const [voiceSettings, setVoiceSettings] = useState<VoiceSettings>(() => readVoiceSettings());
+  const [pokeText, setPokeText] = useState(() => readPokeText());
   const [audioInputs, setAudioInputs] = useState<AudioDeviceOption[]>([]);
   const [audioOutputs, setAudioOutputs] = useState<AudioDeviceOption[]>([]);
 
@@ -287,6 +289,25 @@ export default function UserSettingsPage({
             </div>
           </section>
 
+          <section className="us-section">
+            <h3 className="us-section-title">戳一戳</h3>
+            <div className="us-field-row">
+              <label className="us-field-label" htmlFor="us-poke-text">戳一戳消息</label>
+              <Input
+                id="us-poke-text"
+                aria-label="戳一戳消息"
+                value={pokeText}
+                onChange={(value) => {
+                  setPokeText(value);
+                  savePokeText(value);
+                }}
+                placeholder="戳了你一下"
+                maxLength={POKE_TEXT_MAX}
+                composition
+              />
+            </div>
+            <p className="us-desc">别人被你戳时看到的内容；留空则显示默认的「戳了你一下」。</p>
+          </section>
           <section id="us-voice-section" className="us-section us-voice-section">
             <h3 className="us-section-title">语音</h3>
             <h4 className="us-voice-heading">麦克风</h4>
