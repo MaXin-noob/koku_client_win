@@ -374,6 +374,19 @@ export function sendRoomMessage(
   });
 }
 
+export function pokeRoomMember(
+  sessionToken: string,
+  roomId: string,
+  targetUserId: number,
+  message: string,
+): Promise<{ ok: boolean; message: string }> {
+  return request<{ ok: boolean; message: string }>(`/api/rooms/${encodeURIComponent(roomId)}/poke`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${sessionToken}` },
+    body: JSON.stringify({ targetUserId, message }),
+  });
+}
+
 export function uploadChatAttachment(
   sessionToken: string,
   roomId: string,

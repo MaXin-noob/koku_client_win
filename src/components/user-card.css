@@ -195,3 +195,31 @@
   color: var(--mp-text-3);
   font-variant-numeric: tabular-nums;
 }
+
+/* 资料卡右上角的「戳一戳」按钮 */
+.uc-poke.semi-button {
+  flex: 0 0 auto;
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--mp-text-2, #4c515b);
+  background: rgba(0, 0, 0, 0.05);
+  border: none;
+  border-radius: 7px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.15s, color 0.15s;
+}
+
+.uc-poke.semi-button:hover {
+  background: rgba(0, 0, 0, 0.09);
+  color: var(--mp-text-1, #15171c);
+}
+
+.uc-poke.semi-button:active {
+  transform: scale(0.96);
+}

@@ -33,6 +33,7 @@ import {
   setAway,
   touchRoomPresence,
   uploadChatAttachment,
+  pokeRoomMember,
   type ChatMessage,
   type KukoUser,
   type RoomListItem,
@@ -44,8 +45,10 @@ import VolumePopover from './VolumePopover';
 import UserCard from './UserCard';
 import MarkdownText from './MarkdownText';
 import { RtcVoiceSession, rtcErrorMessage, type RtcVoiceGateMode, type RtcVoiceStats } from '../rtcVoice';
+import { readPokeText } from '../pokeSettings';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import {
+  getSpeakingOverlayWindow,
   hideSpeakingOverlay,
   initSpeakingOverlay,
   pushSpeakingOverlay,
@@ -174,6 +177,8 @@ export default function MainPage({ user, sessionToken, onUserChange }: MainPageP
   const [roomsLoading, setRoomsLoading] = useState(true);
   const [roomsError, setRoomsError] = useState<string | null>(null);
   const [activeRoomId, setActiveRoomId] = useState<string | null>(null);
+  const activeRoomIdRef = useRef<string | null>(activeRoomId);
+  activeRoomIdRef.current = activeRoomId;
   const [enteringRoomId, setEnteringRoomId] = useState<string | null>(null);
   const [leavingRoomId, setLeavingRoomId] = useState<string | null>(null);
   const [roomMembers, setRoomMembers] = useState<RoomMember[]>([]);
@@ -261,6 +266,8 @@ export default function MainPage({ user, sessionToken, onUserChange }: MainPageP
     void getCurrentWindow()
       .onCloseRequested(async () => {
         await hideSpeakingOverlay();
+        const overlay = await getSpeakingOverlayWindow();
+        if (overlay) await overlay.destroy();
       })
       .then((unlisten) => {
         if (disposed) unlisten();
@@ -553,6 +560,25 @@ export default function MainPage({ user, sessionToken, onUserChange }: MainPageP
     let socket: WebSocket | null = null;
     let retryTimer: number | null = null;
     let retryDelay = 1000;
+    let memberRefreshTimer: number | null = null;
+    let memberRefreshSeq = 0;
+
+    const scheduleMemberRefresh = () => {
+      if (memberRefreshTimer !== null) window.clearTimeout(memberRefreshTimer);
+      memberRefreshTimer = window.setTimeout(() => {
+        memberRefreshTimer = null;
+        const roomId = activeRoomIdRef.current;
+        if (!roomId) return;
+        const seq = ++memberRefreshSeq;
+        listRoomMembers(sessionToken, roomId)
+          .then((data) => {
+            if (!disposed && seq === memberRefreshSeq && activeRoomIdRef.current === roomId) {
+              setRoomMembers(data.items ?? []);
+            }
+          })
+          .catch(() => {});
+      }, 120);
+    };
 
     const connect = () => {
       if (disposed) return;
@@ -569,6 +595,10 @@ export default function MainPage({ user, sessionToken, onUserChange }: MainPageP
             onlineCount?: number;
             userId?: number;
             away?: boolean;
+            fromUserId?: number;
+            fromUsername?: string;
+            targetUserId?: number;
+            message?: string;
           };
           if (message.type === 'presence_snapshot' && message.counts) {
             const counts = message.counts;
@@ -586,6 +616,7 @@ export default function MainPage({ user, sessionToken, onUserChange }: MainPageP
             setRooms((prev) =>
               prev.map((room) => (room.id === roomId ? { ...room, onlineCount } : room)),
             );
+            if (roomId === activeRoomIdRef.current) scheduleMemberRefresh();
           } else if (
             message.type === 'away_update' &&
             typeof message.userId === 'number' &&
@@ -596,6 +627,18 @@ export default function MainPage({ user, sessionToken, onUserChange }: MainPageP
               prev.map((member) => (member.userId === userId ? { ...member, away: nextAway } : member)),
             );
             if (userId === user.id) setAwayState(nextAway);
+          } else if (
+            message.type === 'poke' &&
+            typeof message.fromUserId === 'number' &&
+            typeof message.targetUserId === 'number'
+          ) {
+            const { fromUserId, fromUsername, targetUserId } = message;
+            if (targetUserId === user.id && fromUserId !== user.id) {
+              const pokeMessage = message.message;
+              const suffix =
+                pokeMessage && pokeMessage !== '戳了你一下' ? `：${pokeMessage}` : '';
+              Toast.info(`${fromUsername || '有人'} 戳了戳你${suffix}`);
+            }
           }
         } catch {
           // 忽略无法解析的消息
@@ -615,6 +658,7 @@ export default function MainPage({ user, sessionToken, onUserChange }: MainPageP
 
     return () => {
       disposed = true;
+      if (memberRefreshTimer !== null) window.clearTimeout(memberRefreshTimer);
       if (retryTimer !== null) window.clearTimeout(retryTimer);
       socket?.close();
     };
@@ -849,6 +893,17 @@ export default function MainPage({ user, sessionToken, onUserChange }: MainPageP
     }
   };
 
+  const handlePoke = async (member: RoomMember) => {
+    if (!activeRoomId) return;
+    const text = readPokeText().trim();
+    try {
+      await pokeRoomMember(sessionToken, activeRoomId, member.userId, text);
+      Toast.success('戳一戳成功');
+    } catch (error) {
+      Toast.error(friendlyError(error));
+    }
+  };
+
   if (adminOpen) {
     return (
       <AdminPage
@@ -970,6 +1025,13 @@ export default function MainPage({ user, sessionToken, onUserChange }: MainPageP
                                         channelName={activeRoom?.name ?? ''}
                                         isMe={member.userId === user.id}
                                         volume={memberVolumes[String(member.userId)] ?? 1}
+                                        onPoke={
+                                          member.userId === user.id
+                                            ? undefined
+                                            : () => {
+                                                void handlePoke(member);
+                                              }
+                                        }
                                         onVolume={(v) => {
                                           setMemberVolumes((prev) => ({
                                             ...prev,
