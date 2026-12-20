@@ -27,6 +27,7 @@ interface AdminPageProps {
   onBack: () => void;
   onAnnouncementChange?: (announcement: string) => void;
   onServerNameChange?: (serverName: string) => void;
+  onUserTagChange?: (userId: number, tag: string) => void;
 }
 
 type AdminTab = 'channels' | 'users' | 'announcement' | 'storage';
@@ -45,6 +46,7 @@ export default function AdminPage({
   onBack,
   onAnnouncementChange,
   onServerNameChange,
+  onUserTagChange,
 }: AdminPageProps) {
   const [tab, setTab] = useState<AdminTab>('channels');
 
@@ -406,7 +408,9 @@ export default function AdminPage({
   const handleSaveTag = async (target: KukoUser) => {
     setTagSavingId(target.id);
     try {
-      await setUserTag(sessionToken, target.id, tagDraft.trim());
+      const nextTag = tagDraft.trim();
+      await setUserTag(sessionToken, target.id, nextTag);
+      onUserTagChange?.(target.id, nextTag);
       Toast.success('已更新用户标签');
       setTagEditingId(null);
       await loadUsers();
