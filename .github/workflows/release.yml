@@ -38,7 +38,8 @@ jobs:
         with:
           tagName: v__VERSION__
           releaseName: 'KUKO v__VERSION__'
-          releaseBody: 'See the assets to download and install.'
+          # 更新公告：客户端更新确认弹窗会显示这段文字
+          releaseBody: '本次更新带来了体验优化和问题修复。'
           releaseDraft: false
           prerelease: false
           uploadUpdaterJson: true
