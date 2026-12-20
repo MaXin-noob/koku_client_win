@@ -381,6 +381,36 @@ export default function UserSettingsPage({
               />
               <span className="us-range-value">{Math.round(outputGain * 100)}%</span>
             </div>
+            <h4 className="us-voice-heading">说话头像浮窗</h4>
+            <label className="us-check-row">
+              <input
+                type="checkbox"
+                checked={voiceSettings.speakingOverlayEnabled}
+                onChange={(event) =>
+                  changeVoiceSettings({ speakingOverlayEnabled: event.target.checked })
+                }
+              />
+              <span>启用说话浮窗</span>
+            </label>
+            <div className="us-field-row">
+              <label className="us-field-label" htmlFor="us-overlay-side">浮窗位置</label>
+              <select
+                id="us-overlay-side"
+                className="us-field-select"
+                value={voiceSettings.speakingOverlaySide}
+                onChange={(event) =>
+                  changeVoiceSettings({
+                    speakingOverlaySide: event.target.value as VoiceSettings['speakingOverlaySide'],
+                  })
+                }
+              >
+                <option value="left">左侧</option>
+                <option value="right">右侧</option>
+              </select>
+            </div>
+            <p className="us-desc">
+              提示：请以窗口化全屏模式运行游戏，该浮窗才能正常显示在游戏上方。
+            </p>
           </section>
     </div>
   );

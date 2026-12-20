@@ -1,4 +1,5 @@
 export type VadMode = 'auto' | 'activity' | 'ptt';
+export type SpeakingOverlaySide = 'left' | 'right';
 
 export interface VoiceSettings {
   micDeviceId: string;
@@ -7,6 +8,8 @@ export interface VoiceSettings {
   vadMode: VadMode;
   autoActivateOnServerSwitch: boolean;
   autoReactivate: boolean;
+  speakingOverlayEnabled: boolean;
+  speakingOverlaySide: SpeakingOverlaySide;
 }
 
 export interface AudioDeviceOption {
@@ -51,6 +54,8 @@ const DEFAULT_VOICE_SETTINGS: VoiceSettings = {
   vadMode: 'auto',
   autoActivateOnServerSwitch: true,
   autoReactivate: true,
+  speakingOverlayEnabled: true,
+  speakingOverlaySide: 'left',
 };
 
 function normalizeVoiceSettings(raw: unknown): VoiceSettings {
@@ -64,6 +69,8 @@ function normalizeVoiceSettings(raw: unknown): VoiceSettings {
     vadMode,
     autoActivateOnServerSwitch: value.autoActivateOnServerSwitch !== false,
     autoReactivate: value.autoReactivate !== false,
+    speakingOverlayEnabled: value.speakingOverlayEnabled !== false,
+    speakingOverlaySide: value.speakingOverlaySide === 'right' ? 'right' : 'left',
   };
 }
 
