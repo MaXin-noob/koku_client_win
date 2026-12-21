@@ -295,9 +295,6 @@ export default function LoginPage({ onAuthenticated }: Props) {
     !registerSuccess;
   const canSendCode =
     EMAIL_RE.test(regEmail.trim()) &&
-    regPassword.length >= 8 &&
-    regPassword.length <= 128 &&
-    countPasswordCharacterClasses(regPassword) >= 3 &&
     !codeBusy &&
     codeCooldown === 0 &&
     !registerBusy &&
@@ -482,13 +479,6 @@ export default function LoginPage({ onAuthenticated }: Props) {
                 </div>
 
                 <div className="login-extras">
-                  <Button
-                    htmlType="button"
-                    className="field-link login-otp-link btn-semi"
-                    onClick={() => switchMode('register')}
-                  >
-                    还没有账号？去注册
-                  </Button>
                   <Checkbox
                     className="login-remember"
                     checked={remember}

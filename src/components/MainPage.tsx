@@ -603,8 +603,8 @@ export default function MainPage({ user, sessionToken, onUserChange }: MainPageP
           setServerName(data.serverName ?? 'KUKO');
           if (!announcementPopupShownRef.current) {
             announcementPopupShownRef.current = true;
-            const announcementText = String(data.announcement ?? '').trim();
-            if (announcementText) setAnnouncementPopup(announcementText);
+            const noticeText = String(data.notice ?? '').trim();
+            if (noticeText) setAnnouncementPopup(noticeText);
           }
         }
       })

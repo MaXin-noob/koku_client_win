@@ -16,6 +16,7 @@ import {
   setUserTag,
   updateAdminChannel,
   updateServerAnnouncement,
+  updateServerNotice,
   updateServerName,
   uploadChannelIcon,
 } from '../api';
@@ -77,6 +78,7 @@ export default function AdminPage({
   const [tagSavingId, setTagSavingId] = useState<number | null>(null);
 
   const [announcement, setAnnouncement] = useState('');
+  const [notice, setNotice] = useState('');
   const [serverName, setServerName] = useState('KUKO');
   const [announcementLoading, setAnnouncementLoading] = useState(true);
   const [announcementError, setAnnouncementError] = useState('');
@@ -131,6 +133,7 @@ export default function AdminPage({
       const result = await getServerSettings(sessionToken);
       setServerName(result.serverName ?? '');
       setAnnouncement(result.announcement ?? '');
+      setNotice(result.notice ?? '');
     } catch (error) {
       setAnnouncementError(friendlyError(error));
     } finally {
@@ -215,6 +218,10 @@ export default function AdminPage({
       return;
     }
     if (announcement.length > 200) {
+      Toast.warning('服务器介绍不能超过 200 字');
+      return;
+    }
+    if (notice.length > 200) {
       Toast.warning('服务器公告不能超过 200 字');
       return;
     }
@@ -226,6 +233,9 @@ export default function AdminPage({
       const announcementResult = await updateServerAnnouncement(sessionToken, announcement);
       const savedAnnouncement = announcementResult.announcement ?? '';
       setAnnouncement(savedAnnouncement);
+      const noticeResult = await updateServerNotice(sessionToken, notice);
+      const savedNotice = noticeResult.notice ?? '';
+      setNotice(savedNotice);
       onServerNameChange?.(savedServerName);
       onAnnouncementChange?.(savedAnnouncement);
       Toast.success('服务器设置已保存');
@@ -717,7 +727,7 @@ export default function AdminPage({
           </section>
         ) : tab === 'announcement' ? (
           <section className="ad-panel" aria-label="服务器设置">
-            <div className="ad-hint">服务器名称显示在左上角；服务器公告会显示在左侧服务器连接卡上，留空则显示“暂无公告”。</div>
+            <div className="ad-hint">服务器名称显示在左上角；服务器介绍会一直显示在左侧服务器连接卡上，留空则显示“暂无公告”。</div>
             {announcementError && <div className="ad-error">{announcementError}</div>}
             {announcementLoading ? (
               <div className="ad-muted">加载中…</div>
@@ -738,19 +748,39 @@ export default function AdminPage({
                   <span className="ad-hint">最多 30 字，必填</span>
                   <span>{serverName.length} / 30</span>
                 </div>
-                <TextArea
-                  className="ad-announcement-input"
-                  aria-label="服务器公告"
-                  composition
-                  placeholder="输入服务器公告（最多 200 字，支持 Markdown 语法）"
-                  value={announcement}
-                  onChange={setAnnouncement}
-                  maxLength={200}
-                  autosize={{ minRows: 4, maxRows: 8 }}
-                />
+                <div className="ad-channel-field">
+                  <span className="ad-channel-label">服务器介绍</span>
+                  <TextArea
+                    className="ad-announcement-input"
+                    aria-label="服务器介绍"
+                    composition
+                    placeholder="输入服务器介绍（最多 200 字，支持 Markdown 语法）"
+                    value={announcement}
+                    onChange={setAnnouncement}
+                    maxLength={200}
+                    autosize={{ minRows: 4, maxRows: 8 }}
+                  />
+                </div>
                 <div className="ad-announcement-meta">
                   <span className="ad-hint">最多 200 字，可留空</span>
                   <span>{announcement.length} / 200</span>
+                </div>
+                <div className="ad-channel-field">
+                  <span className="ad-channel-label">服务器公告</span>
+                  <TextArea
+                    className="ad-announcement-input"
+                    aria-label="服务器公告"
+                    composition
+                    placeholder="输入服务器公告（最多 200 字，支持 Markdown 语法）"
+                    value={notice}
+                    onChange={setNotice}
+                    maxLength={200}
+                    autosize={{ minRows: 4, maxRows: 8 }}
+                  />
+                </div>
+                <div className="ad-announcement-meta">
+                  <span className="ad-hint">服务器公告会显示在右下角，5 秒后自动关闭</span>
+                  <span>{notice.length} / 200</span>
                 </div>
                 <div className="ad-announcement-actions">
                   <Button

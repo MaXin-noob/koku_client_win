@@ -385,8 +385,8 @@ export function getRtcToken(sessionToken: string, roomId: string): Promise<RtcTo
 
 export function getServerSettings(
   sessionToken: string,
-): Promise<{ serverName: string; announcement: string }> {
-  return request<{ serverName: string; announcement: string }>('/api/server/settings', {
+): Promise<{ serverName: string; announcement: string; notice: string }> {
+  return request<{ serverName: string; announcement: string; notice: string }>('/api/server/settings', {
     headers: { Authorization: `Bearer ${sessionToken}` },
   });
 }
@@ -410,6 +410,17 @@ export function updateServerAnnouncement(
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${sessionToken}` },
     body: JSON.stringify({ announcement }),
+  });
+}
+
+export function updateServerNotice(
+  sessionToken: string,
+  notice: string,
+): Promise<{ notice: string }> {
+  return request<{ notice: string }>('/api/admin/server-notice', {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${sessionToken}` },
+    body: JSON.stringify({ notice }),
   });
 }
 
