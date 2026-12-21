@@ -54,15 +54,49 @@ export interface CloudBaseSignUpHandle {
 
 export async function signUpWithCloudBase(email: string, password: string): Promise<CloudBaseSignUpHandle> {
   const auth = getCloudBaseAuth();
-  const { data, error } = await auth.signUp({ email, password });
-  if (error) throw new Error(readCloudBaseError(error, '发送验证码失败'));
-  const verifyOtp = data.verifyOtp;
-  if (!verifyOtp) throw new Error('CloudBase 未返回验证码校验回执，请重试');
+  let verification;
+  try {
+    verification = await auth.getVerification({ email, usage: 'email' });
+  } catch (error) {
+    throw new Error(readCloudBaseError(error, '发送验证码失败'));
+  }
+  const verificationId = verification.verification_id;
+  if (!verificationId) throw new Error('CloudBase 未返回邮箱验证码，请重试');
+  const isUser = Boolean(verification.is_user);
+
   return {
     verifyOtp: async (token: string) => {
-      const result = await verifyOtp({ token });
-      if (result.error) throw new Error(readCloudBaseError(result.error, '验证码错误或已过期'));
-      const resultToken = result.data.session?.access_token;
+      let verified;
+      try {
+        verified = await auth.verify({ verification_id: verificationId, verification_code: token });
+      } catch (error) {
+        throw new Error(readCloudBaseError(error, '验证码错误或已过期'));
+      }
+      const verificationToken = verified.verification_token;
+      if (!verificationToken) throw new Error('CloudBase 未返回验证凭证，请重试');
+      try {
+        if (isUser) {
+          await auth.signIn({ username: email, verification_token: verificationToken });
+        } else {
+          // 显式带上 password 和 verification_token 完成注册（SDK 的 signUp(email,password) 快捷路径不能可靠落库密码）
+          await auth.signUp({ email, password, verification_token: verificationToken });
+        }
+      } catch (error) {
+        throw new Error(readCloudBaseError(error, isUser ? '验证码登录失败' : '注册失败，请重试'));
+      }
+
+      if (!isUser) {
+        // 邮箱验证码注册后 CloudBase 未保存 password，已登录态下用同一 verification_token 申请 sudo 后补设密码
+        try {
+          const sudo = await auth.sudo({ verification_token: verificationToken });
+          if (!sudo.sudo_token) throw new Error('未取得密码设置凭证');
+          await auth.setPassword({ new_password: password, sudo_token: sudo.sudo_token });
+        } catch (error) {
+          throw new Error(readCloudBaseError(error, '注册成功，但设置密码失败，请重试'));
+        }
+      }
+
+      const resultToken = await readAccessToken(auth);
       if (!resultToken) throw new Error('CloudBase 注册成功但未取得登录会话，请重新登录');
       return resultToken;
     },
