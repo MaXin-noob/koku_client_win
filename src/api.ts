@@ -1,6 +1,6 @@
 /** KUKO 后端（kuko_server）的认证接口。 */
 
-const API_BASE = (import.meta.env.VITE_KUKO_API_BASE as string | undefined) ?? 'http://127.0.0.1:8787';
+const API_BASE = (import.meta.env.VITE_KUKO_API_BASE as string | undefined) ?? 'https://kuko.xinmouren.cn';
 
 export interface KukoUser {
   id: number;
@@ -182,7 +182,7 @@ const FRIENDLY: Record<string, string> = {
   RTC_API_ERROR: '语音服务暂时不可用，请稍后再试',
   VALIDATION_ERROR: '填写的内容不符合要求',
   FORBIDDEN: '没有权限执行该操作',
-  NETWORK_ERROR: '无法连接服务器，请确认 KUKO 服务已启动（127.0.0.1:8787）',
+  NETWORK_ERROR: '无法连接服务器，请检查网络后重试',
 };
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
