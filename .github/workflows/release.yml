@@ -5,6 +5,19 @@ on:
     tags:
       - 'v*'
   workflow_dispatch:
+    # 每次上传 Windows 新版本前，lead 必须先询问用户本次是否为「必须更新」版本。
+    # 必须更新请用：gh workflow run "Release" -f mandatory_update=true
+    # 普通更新请用：gh workflow run "Release" -f mandatory_update=false
+    # push tag 触发没有 inputs，一律按普通更新（mandatory=false）写入 latest.json。
+    inputs:
+      mandatory_update:
+        description: '是否必须更新（true=必须更新，false=普通更新）'
+        required: true
+        type: choice
+        options:
+          - 'false'
+          - 'true'
+        default: 'false'
 
 permissions:
   contents: write
@@ -43,3 +56,18 @@ jobs:
           releaseDraft: false
           prerelease: false
           uploadUpdaterJson: true
+
+      - name: Add mandatory flag to latest.json
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          MANDATORY_UPDATE: ${{ github.event_name == 'workflow_dispatch' && inputs.mandatory_update || 'false' }}
+        run: |
+          set -euo pipefail
+          VERSION=$(node -p "require('./package.json').version")
+          TAG="v${VERSION}"
+          mkdir -p release-meta
+          gh release download "$TAG" --pattern latest.json --clobber --dir release-meta
+          node -e "const fs=require('fs');const p='release-meta/latest.json';const data=JSON.parse(fs.readFileSync(p,'utf8'));data.mandatory=process.env.MANDATORY_UPDATE==='true';fs.writeFileSync(p,JSON.stringify(data));"
+          gh release upload "$TAG" release-meta/latest.json --clobber
