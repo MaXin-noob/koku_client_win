@@ -56,7 +56,6 @@ export interface RoomListItem {
   name: string;
   createdAt: number;
   memberCount: number;
-  onlineCount?: number;
   isMember: boolean;
   icon?: string;
   description?: string;
@@ -283,26 +282,6 @@ export function deleteAvatar(sessionToken: string): Promise<{ user: KukoUser }> 
 
 export function listRooms(sessionToken: string): Promise<{ items: RoomListItem[]; total: number }> {
   return request<{ items: RoomListItem[]; total: number }>('/api/rooms', {
-    headers: { Authorization: `Bearer ${sessionToken}` },
-  });
-}
-
-export function touchRoomPresence(
-  sessionToken: string,
-  roomId: string,
-): Promise<{ roomId: string; onlineCount: number }> {
-  return request<{ roomId: string; onlineCount: number }>(`/api/rooms/${encodeURIComponent(roomId)}/presence`, {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${sessionToken}` },
-  });
-}
-
-export function leaveRoomPresence(
-  sessionToken: string,
-  roomId: string,
-): Promise<{ roomId: string; onlineCount: number }> {
-  return request<{ roomId: string; onlineCount: number }>(`/api/rooms/${encodeURIComponent(roomId)}/presence`, {
-    method: 'DELETE',
     headers: { Authorization: `Bearer ${sessionToken}` },
   });
 }

@@ -1816,21 +1816,24 @@ body {
   background: #fff;
   box-shadow: 0 18px 60px rgba(20, 35, 60, 0.22);
 }
-.hv-close {
+.hv-close,
+.hv-close.semi-button {
   position: absolute;
   top: 10px;
   right: 14px;
   width: 30px;
   height: 30px;
+  padding: 0;
   border: 0;
   border-radius: 8px;
   background: transparent;
   color: #8a939e;
   font-size: 22px;
+  font-weight: 400;
   line-height: 1;
   cursor: pointer;
 }
-.hv-close:hover { background: #f2f4f7; color: #3b4450; }
+.hv-close:hover, .hv-close.semi-button:hover { background: #f2f4f7; color: #3b4450; }
 .hv-title { margin: 0; font-size: 18px; font-weight: 600; color: #1b2531; }
 .hv-desc { margin: 6px 0 0; font-size: 13px; color: #7c8794; }
 .hv-track {
@@ -1888,7 +1891,8 @@ body {
 .hv-status { min-height: 18px; margin-top: 10px; font-size: 12px; color: #7c8794; text-align: center; }
 .hv-track.success ~ .hv-status { color: var(--login-accent); }
 .hv-actions { display: flex; justify-content: flex-end; margin-top: 8px; }
-.hv-cancel {
+.hv-cancel,
+.hv-cancel.semi-button {
   height: 32px;
   padding: 0 14px;
   border: 1px solid #d7dde5;
@@ -1896,9 +1900,10 @@ body {
   background: #fff;
   color: #5c6876;
   font-size: 13px;
+  font-weight: 400;
   cursor: pointer;
 }
-.hv-cancel:hover { background: #f5f7fa; }
+.hv-cancel:hover, .hv-cancel.semi-button:hover { background: #f5f7fa; }
 @keyframes hv-shake {
   0%, 100% { transform: translateX(0); }
   25% { transform: translateX(-5px); }
@@ -1910,4 +1915,27 @@ body {
   color: var(--text-3);
   font-size: 12.5px;
   text-align: center;
+}
+
+/* WebView2 IME 预热用（tauri-apps/tauri#15436 workaround）：1x1 透明 textarea。 */
+.kuko-ime-warmup {
+  position: fixed;
+  left: 0;
+  bottom: 0;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  outline: none;
+  opacity: 0.01;
+  resize: none;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: -1;
+  font-size: 1px;
+  line-height: 1;
+  color: transparent;
+  background: transparent;
+  caret-color: transparent;
 }

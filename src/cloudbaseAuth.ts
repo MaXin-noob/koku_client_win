@@ -68,3 +68,10 @@ export async function signUpWithCloudBase(email: string, password: string): Prom
     },
   };
 }
+
+/** 用 CloudBase 当前登录账号修改密码（按旧密码校验，走 SDK 的 resetPasswordForOld）。 */
+export async function changeCloudBasePassword(oldPassword: string, newPassword: string): Promise<void> {
+  const auth = getCloudBaseAuth();
+  const result = await auth.resetPasswordForOld({ old_password: oldPassword, new_password: newPassword });
+  if (result.error) throw new Error(readCloudBaseError(result.error, '修改密码失败'));
+}

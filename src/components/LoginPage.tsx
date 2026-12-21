@@ -23,9 +23,14 @@ interface Props {
 const inputStyle = { height: 48 };
 const AGREED_KEY = 'kuko.agreed';
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const PASSWORD_STRENGTH_MESSAGE = '密码至少需包含大写字母、小写字母、数字、特殊符号中的 3 种';
 const OAUTH_POLL_INTERVAL_MS = 1500;
 const OAUTH_TIMEOUT_MS = 10 * 60 * 1000;
 const OAUTH_MAX_CONSECUTIVE_ERRORS = 3;
+
+function countPasswordCharacterClasses(password: string): number {
+  return [/[a-z]/, /[A-Z]/, /[0-9]/, /[^A-Za-z0-9]/].filter((pattern) => pattern.test(password)).length;
+}
 
 /** 密码类输入框右侧的眼睛按钮：睁眼=明文，闭眼（带斜杠）=已遮挡 */
 function RevealButton({ shown, onToggle }: { shown: boolean; onToggle: () => void }) {
@@ -284,6 +289,7 @@ export default function LoginPage({ onAuthenticated }: Props) {
     !!regEmailCode.trim() &&
     regPassword.length > 0 &&
     regPassword2.length > 0 &&
+    countPasswordCharacterClasses(regPassword) >= 3 &&
     agreed &&
     !registerBusy &&
     !registerSuccess;
@@ -291,6 +297,7 @@ export default function LoginPage({ onAuthenticated }: Props) {
     EMAIL_RE.test(regEmail.trim()) &&
     regPassword.length >= 8 &&
     regPassword.length <= 128 &&
+    countPasswordCharacterClasses(regPassword) >= 3 &&
     !codeBusy &&
     codeCooldown === 0 &&
     !registerBusy &&
@@ -323,6 +330,7 @@ export default function LoginPage({ onAuthenticated }: Props) {
 
   const validateRegister = (): string | null => {
     if (regPassword.length < 8 || regPassword.length > 128) return '密码长度需为 8–128 位';
+    if (countPasswordCharacterClasses(regPassword) < 3) return PASSWORD_STRENGTH_MESSAGE;
     if (regPassword !== regPassword2) return '两次输入的密码不一致';
     if (!EMAIL_RE.test(regEmail.trim())) return '请输入正确的邮箱地址';
     if (!/^\d{6}$/.test(regEmailCode.trim())) return '请输入 6 位邮箱验证码';
@@ -553,7 +561,7 @@ export default function LoginPage({ onAuthenticated }: Props) {
                     style={inputStyle}
                     prefix={<IconLock />}
                     type={showRegPassword ? 'text' : 'password'}
-                    placeholder="请输入密码（8–128 位）"
+                    placeholder="请输入密码（8–128 位，至少含 3 种字符）"
                     value={regPassword}
                     onChange={setRegPassword}
                     onEnterPress={(e) => {
@@ -568,6 +576,11 @@ export default function LoginPage({ onAuthenticated }: Props) {
                     }
                   />
                 </div>
+                {regPassword.length > 0 && countPasswordCharacterClasses(regPassword) < 3 && (
+                  <div className="field-error" role="alert">
+                    {PASSWORD_STRENGTH_MESSAGE}
+                  </div>
+                )}
                 <div className="login-field">
                   <Input
                     id="register-password2"
