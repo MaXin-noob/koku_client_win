@@ -12,10 +12,10 @@ body,
   box-sizing: border-box;
   width: 100vw;
   height: 100vh;
-  padding: 8px 4px;
+  padding: 8px 4px 8px 20px;
   display: flex;
   flex-direction: column;
-  align-items: center;
+  align-items: flex-start;
   justify-content: center;
   gap: 4px;
   user-select: none;
@@ -25,11 +25,13 @@ body,
 
 .so-item {
   width: 100%;
+  box-sizing: border-box;
   display: flex;
   flex-direction: row;
   align-items: center;
-  justify-content: center;
+  justify-content: flex-start;
   gap: 6px;
+  padding-right: 4px;
   animation: so-item-in 0.18s ease-out;
 }
 

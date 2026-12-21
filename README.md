@@ -223,6 +223,10 @@ npm run build
 
 [![Frontend CI](https://github.com/MaXin-noob/koku_client_win/actions/workflows/ci.yml/badge.svg)](https://github.com/MaXin-noob/koku_client_win/actions/workflows/ci.yml)
 
+## 🔄 更新与发布
+
+客户端更新源已迁移到 CloudBase Storage：`src-tauri/tauri.conf.json` 的 `plugins.updater.endpoints` 指向 CloudBase Storage 的 `updates/latest.json`，`.github/workflows/release.yml` 的「Upload updater files to CloudBase Storage」步骤会把 `latest.json` 和安装包上传到 `kuko-files` 桶。
+
 ## 📖 文档
 
 | 文档 | 内容 |
