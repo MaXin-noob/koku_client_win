@@ -54,7 +54,7 @@
 
 KUKO Windows 客户端是 KUKO 语音群聊服务的 Windows 桌面端。它使用 Tauri 2 的 Rust 外壳承载 React 19 + TypeScript 前端，提供从邮箱登录、频道文字聊天到火山引擎 RTC 语音的完整桌面体验。
 
-- 业务数据来自独立启动的 `kuko_server`（默认 `http://127.0.0.1:8787`），客户端通过 REST API 与 WebSocket 交互。
+- 业务数据来自 `kuko_server`（`https://kuko.xinmouren.cn`），客户端通过 REST API 与 WebSocket 交互。
 - 应用窗口标题为「KUKO 客户端」，Tauri 配置在 `src-tauri/tauri.conf.json`。
 - 支持 Windows 10/11（依赖系统 WebView2 Runtime）。
 
@@ -114,20 +114,20 @@ KUKO Windows 客户端是 KUKO 语音群聊服务的 Windows 桌面端。它使�
 - Windows 10/11（WebView2 Runtime）
 - [Node.js](https://nodejs.org/) **22+** 与 npm
 - Rust stable / Cargo（Tauri 2 前置：Microsoft C++ Build Tools，Windows 还需 WebView2）
-- 可访问的 `kuko_server`（默认 `http://127.0.0.1:8787`）
+- 可访问的 `kuko_server`（`https://kuko.xinmouren.cn`）
 
 ### 启动后端
 
-客户端依赖 `kuko_server`，请先在 `http://127.0.0.1:8787` 启动后端。启动时把桌面端来源加入 CORS：
+客户端所有 API 请求固定指向 `https://kuko.xinmouren.cn`（无本地回退地址）。启动 kuko_server 时把桌面端来源加入 CORS：
 
 ```bash
 KUKO_SERVER_CORS_ORIGINS=http://tauri.localhost,http://localhost:1420
 ```
 
-在 `koku_client_win` 目录准备 API 地址（默认即 `http://127.0.0.1:8787`），可参考 `.env.example` 创建 `.env.local`：
+在 `koku_client_win` 目录准备 API 地址（固定 `https://kuko.xinmouren.cn`），可参考 `.env.example` 创建 `.env.local`：
 
 ```bash
-VITE_KUKO_API_BASE=http://127.0.0.1:8787
+VITE_KUKO_API_BASE=https://kuko.xinmouren.cn
 ```
 
 ### 本地开发
