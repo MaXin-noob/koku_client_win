@@ -22,19 +22,17 @@ export interface LoginResponse {
   user: KukoUser;
 }
 
-export interface EmailCodeResponse {
-  message: string;
+export type OAuthProvider = 'qq' | 'wx' | 'github';
+
+export interface OAuthStartResponse {
+  state: string;
+  authUrl: string;
   expiresAt: number;
-  cooldownSeconds: number;
 }
 
-export interface RegisterPayload {
-  username: string;
-  password: string;
-  email: string;
-  emailCode?: string;
-  avatar?: string;
-}
+export type OAuthPollResponse =
+  | { status: 'pending' }
+  | { status: 'ready'; sessionToken: string; expiresAt: number; user: KukoUser };
 
 export interface UpdateMePayload {
   username?: string;
@@ -160,6 +158,13 @@ const FRIENDLY: Record<string, string> = {
   CODE_TOO_FREQUENT: '验证码发送太频繁，请稍后再试',
   EMAIL_SEND_FAILED: '验证码邮件发送失败，请稍后再试',
   MAIL_NOT_CONFIGURED: '邮件服务未配置，暂时无法发送验证码',
+  OAUTH_PROVIDER_UNSUPPORTED: '该登录方式暂不支持',
+  OAUTH_NOT_CONFIGURED: '该登录方式尚未配置',
+  OAUTH_STATE_INVALID: '登录状态已失效，请重新尝试',
+  OAUTH_STATE_EXPIRED: '登录已超时，请重新尝试',
+  OAUTH_EXCHANGE_FAILED: '第三方登录失败，请稍后再试',
+  CLOUDBASE_AUTH_FAILED: 'CloudBase 身份认证失败，请重试',
+  CLOUDBASE_NOT_CONFIGURED: 'CloudBase 登录服务未配置',
   INVALID_CURRENT_PASSWORD: '当前密码不正确',
   AVATAR_TOO_LARGE: '头像文件不能超过 5 MiB',
   INVALID_AVATAR_TYPE: '仅支持 JPEG、PNG、GIF、WebP 图片',
@@ -203,11 +208,11 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return data as T;
 }
 
-export function login(email: string, password: string, rememberMe = false): Promise<LoginResponse> {
-  return request<LoginResponse>('/api/auth/login', {
+export function cloudbaseLogin(accessToken: string, rememberMe = false): Promise<LoginResponse> {
+  return request<LoginResponse>('/api/auth/cloudbase', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ email, password, rememberMe }),
+    body: JSON.stringify({ accessToken, rememberMe }),
   });
 }
 
@@ -219,31 +224,16 @@ export function autoLogin(rememberToken: string): Promise<LoginResponse> {
   });
 }
 
-export async function logout(sessionToken: string, rememberToken?: string): Promise<void> {
-  await request<null>('/api/auth/logout', {
+export function startOAuth(provider: OAuthProvider): Promise<OAuthStartResponse> {
+  return request<OAuthStartResponse>('/api/auth/oauth/start', {
     method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${sessionToken}`,
-    },
-    body: JSON.stringify(rememberToken ? { rememberToken } : {}),
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ provider }),
   });
 }
 
-export function register(payload: RegisterPayload): Promise<{ user: KukoUser }> {
-  return request<{ user: KukoUser }>('/api/auth/register', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
-  });
-}
-
-export function sendEmailCode(email: string, purpose = 'register'): Promise<EmailCodeResponse> {
-  return request<EmailCodeResponse>('/api/auth/email-code', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ email, purpose }),
-  });
+export function pollOAuth(state: string): Promise<OAuthPollResponse> {
+  return request<OAuthPollResponse>(`/api/auth/oauth/poll?state=${encodeURIComponent(state)}`);
 }
 
 export function updateMe(sessionToken: string, payload: UpdateMePayload): Promise<{ user: KukoUser }> {
@@ -411,12 +401,6 @@ export function getRtcToken(sessionToken: string, roomId: string): Promise<RtcTo
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${sessionToken}` },
     body: JSON.stringify({}),
-  });
-}
-
-export function getServerAnnouncement(sessionToken: string): Promise<{ announcement: string }> {
-  return request<{ announcement: string }>('/api/server/announcement', {
-    headers: { Authorization: `Bearer ${sessionToken}` },
   });
 }
 

@@ -72,7 +72,7 @@ KUKO Windows 客户端是 KUKO 语音群聊服务的 Windows 桌面端。它使�
 ### 👤 账户与登录
 
 - 登录页（`src/components/LoginPage.tsx`）支持「登录」与「注册」两种模式：登录仅支持「邮箱 + 密码」，用户名仅用于展示，不能用于登录。
-- 注册需先点击「获取验证码」：通过滑块人机验证（`src/components/HumanVerification.tsx`）后调用 `POST /api/auth/email-code` 发送 6 位邮箱验证码（60 秒倒计时），注册时随 `emailCode` 提交；密码长度为 8–128 位。用户名由邮箱前缀自动生成。
+- 注册需先点击「获取验证码」：通过滑块人机验证（`src/components/HumanVerification.tsx`）后，调用 CloudBase 的 `signUp` 发送 6 位邮箱验证码（60 秒倒计时），注册时校验 `verifyOtp`；密码长度为 8–128 位。用户名由邮箱前缀自动生成。
 - 「保持登录」会把 `rememberToken` 保存到 `localStorage`；下次启动用 `POST /api/auth/auto-login` 换取新的 `sessionToken` 并直接进入主页面。
 - 已登录会话保存在本地，刷新后自动恢复；首页启动时显示「正在自动登录…」。
 

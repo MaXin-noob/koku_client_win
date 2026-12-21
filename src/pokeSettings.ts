@@ -1,4 +1,3 @@
-export const DEFAULT_POKE_TEXT = '戳了你一下';
 export const POKE_TEXT_MAX = 60;
 
 const POKE_TEXT_KEY = 'kuko.pokeText';

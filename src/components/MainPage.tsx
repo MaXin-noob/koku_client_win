@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Avatar, Button, Collapse, Dropdown, Empty, List, Modal, Popover, Spin, TextArea, Toast, Typography } from '@douyinfe/semi-ui';
+import { Avatar, Button, Collapse, Dropdown, Empty, List, Popover, Spin, TextArea, Toast, Typography } from '@douyinfe/semi-ui';
 import {
   IconChevronDown,
   IconChevronRight,
@@ -921,6 +921,26 @@ export default function MainPage({ user, sessionToken, onUserChange }: MainPageP
     );
   }
 
+  if (settingsOpen) {
+    return (
+      <UserSettingsPage
+        user={user}
+        sessionToken={sessionToken}
+        onUserChange={onUserChange}
+        outputGain={outputGain}
+        onOutputGainChange={(value) => {
+          setOutputGain(value);
+          if (value > 0) setOutputMuted(false);
+        }}
+        initialSection={settingsScrollToVoice ? 'voice' : 'profile'}
+        onClose={() => {
+          setSettingsOpen(false);
+          setSettingsScrollToVoice(false);
+        }}
+      />
+    );
+  }
+
   const displayName = user.username?.trim() || user.email?.trim() || 'KUKO 用户';
   const avatarInitial = Array.from(displayName)[0]?.toUpperCase() ?? '?';
 
@@ -1507,31 +1527,6 @@ export default function MainPage({ user, sessionToken, onUserChange }: MainPageP
         </aside>
       </div>
 
-      <Modal
-        className="us-settings-modal"
-        title="用户设置"
-        visible={settingsOpen}
-        onCancel={() => {
-          setSettingsOpen(false);
-          setSettingsScrollToVoice(false);
-        }}
-        footer={null}
-        maskClosable
-        width={760}
-      >
-        {settingsOpen && (
-          <UserSettingsPage
-            user={user}
-            sessionToken={sessionToken}
-            onUserChange={onUserChange}
-            outputGain={outputGain}
-            onOutputGainChange={(value) => {
-              setOutputGain(value);
-              if (value > 0) setOutputMuted(false);
-            }}
-          />
-        )}
-      </Modal>
     </div>
   );
 }

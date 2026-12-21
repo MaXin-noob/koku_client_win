@@ -1,9 +1,18 @@
 import { useEffect, useRef, useState } from 'react';
 import { Button, Checkbox, Input, Tabs, Toast } from '@douyinfe/semi-ui';
 import { IconAlertCircle, IconLock, IconMail } from '@douyinfe/semi-icons';
+import { openUrl } from '@tauri-apps/plugin-opener';
 import PeekGuard from './PeekGuard';
 import HumanVerification from './HumanVerification';
-import { friendlyError, login, register, sendEmailCode, type LoginResponse } from '../api';
+import {
+  cloudbaseLogin,
+  friendlyError,
+  pollOAuth,
+  startOAuth,
+  type LoginResponse,
+  type OAuthProvider,
+} from '../api';
+import { signInWithCloudBase, signUpWithCloudBase, type CloudBaseSignUpHandle } from '../cloudbaseAuth';
 
 type Mode = 'login' | 'register';
 
@@ -14,13 +23,9 @@ interface Props {
 const inputStyle = { height: 48 };
 const AGREED_KEY = 'kuko.agreed';
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-
-/** 注册页不再输入用户名，用邮箱前缀派生（必须满足后端的 3–32 位 [A-Za-z0-9_.-] 规则）。 */
-function usernameFromEmail(email: string): string {
-  const local = email.trim().split('@')[0] ?? '';
-  const base = local.replace(/[^A-Za-z0-9_.-]/g, '_').slice(0, 32);
-  return base.padEnd(3, '_').slice(0, 32);
-}
+const OAUTH_POLL_INTERVAL_MS = 1500;
+const OAUTH_TIMEOUT_MS = 10 * 60 * 1000;
+const OAUTH_MAX_CONSECUTIVE_ERRORS = 3;
 
 /** 密码类输入框右侧的眼睛按钮：睁眼=明文，闭眼（带斜杠）=已遮挡 */
 function RevealButton({ shown, onToggle }: { shown: boolean; onToggle: () => void }) {
@@ -72,6 +77,7 @@ function RevealButton({ shown, onToggle }: { shown: boolean; onToggle: () => voi
 const SOCIALS = [
   {
     id: 'wechat',
+    provider: 'wx' as const,
     label: '微信登录',
     icon: (
       <svg className="login-social-icon" viewBox="0 0 24 24" aria-hidden="true">
@@ -94,6 +100,7 @@ const SOCIALS = [
   },
   {
     id: 'qq',
+    provider: 'qq' as const,
     label: 'QQ 登录',
     icon: (
       <svg className="login-social-icon" viewBox="0 0 24 24" aria-hidden="true">
@@ -111,6 +118,7 @@ const SOCIALS = [
   },
   {
     id: 'github',
+    provider: 'github' as const,
     label: 'GitHub 登录',
     icon: (
       <svg className="login-social-icon" viewBox="0 0 24 24" aria-hidden="true">
@@ -149,6 +157,10 @@ export default function LoginPage({ onAuthenticated }: Props) {
   const [hiding, setHiding] = useState(false);
   const [verifyOpen, setVerifyOpen] = useState(false);
   const successTimerRef = useRef<number | null>(null);
+  const signUpHandleRef = useRef<CloudBaseSignUpHandle | null>(null);
+  const [oauthPending, setOAuthPending] = useState<OAuthProvider | null>(null);
+  const oauthRunRef = useRef(0);
+  const oauthTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     if (codeCooldown <= 0) return;
@@ -159,6 +171,8 @@ export default function LoginPage({ onAuthenticated }: Props) {
   useEffect(
     () => () => {
       if (successTimerRef.current !== null) window.clearTimeout(successTimerRef.current);
+      if (oauthTimerRef.current !== null) window.clearTimeout(oauthTimerRef.current);
+      oauthRunRef.current += 1;
     },
     [],
   );
@@ -168,7 +182,93 @@ export default function LoginPage({ onAuthenticated }: Props) {
     localStorage.setItem(AGREED_KEY, next ? '1' : '0');
   };
 
+  const stopOAuthPolling = () => {
+    oauthRunRef.current += 1;
+    if (oauthTimerRef.current !== null) {
+      window.clearTimeout(oauthTimerRef.current);
+      oauthTimerRef.current = null;
+    }
+    setOAuthPending(null);
+  };
+
+  const startOAuthLogin = async (provider: OAuthProvider) => {
+    stopOAuthPolling();
+    const runId = oauthRunRef.current;
+    setLoginError(null);
+    setLoginSuccess(false);
+    setOAuthPending(provider);
+
+    let started: Awaited<ReturnType<typeof startOAuth>>;
+    try {
+      started = await startOAuth(provider);
+      await openUrl(started.authUrl);
+    } catch (err) {
+      if (runId !== oauthRunRef.current) return;
+      setOAuthPending(null);
+      const message = friendlyError(err);
+      setLoginError(message);
+      Toast.error({ content: message, duration: 3 });
+      return;
+    }
+
+    const deadline = Math.min(
+      started.expiresAt > 0 ? started.expiresAt * 1000 : Number.POSITIVE_INFINITY,
+      Date.now() + OAUTH_TIMEOUT_MS,
+    );
+    let consecutiveErrors = 0;
+
+    const fail = (message: string) => {
+      if (runId !== oauthRunRef.current) return;
+      setOAuthPending(null);
+      setLoginError(message);
+      Toast.error({ content: message, duration: 3 });
+    };
+
+    const schedule = (fn: () => Promise<void>, delay = OAUTH_POLL_INTERVAL_MS) => {
+      oauthTimerRef.current = window.setTimeout(() => {
+        oauthTimerRef.current = null;
+        if (runId === oauthRunRef.current) void fn();
+      }, delay);
+    };
+
+    const poll = async () => {
+      if (Date.now() >= deadline) {
+        fail('登录等待超时，请重新尝试');
+        return;
+      }
+      try {
+        const result = await pollOAuth(started.state);
+        if (runId !== oauthRunRef.current) return;
+        if (result.status === 'ready') {
+          oauthRunRef.current += 1;
+          setOAuthPending(null);
+          setLoginSuccess(true);
+          onAuthenticated({
+            sessionToken: result.sessionToken,
+            expiresAt: result.expiresAt,
+            user: result.user,
+          });
+          return;
+        }
+        consecutiveErrors = 0;
+        schedule(poll);
+      } catch (err) {
+        if (runId !== oauthRunRef.current) return;
+        consecutiveErrors += 1;
+        if (consecutiveErrors >= OAUTH_MAX_CONSECUTIVE_ERRORS) {
+          fail(friendlyError(err));
+          return;
+        }
+        schedule(poll);
+      }
+    };
+
+    schedule(poll);
+  };
+
   const switchMode = (next: Mode) => {
+    stopOAuthPolling();
+    signUpHandleRef.current = null;
     setMode(next);
     setLoginError(null);
     setLoginSuccess(false);
@@ -188,7 +288,13 @@ export default function LoginPage({ onAuthenticated }: Props) {
     !registerBusy &&
     !registerSuccess;
   const canSendCode =
-    EMAIL_RE.test(regEmail.trim()) && !codeBusy && codeCooldown === 0 && !registerBusy && !registerSuccess;
+    EMAIL_RE.test(regEmail.trim()) &&
+    regPassword.length >= 8 &&
+    regPassword.length <= 128 &&
+    !codeBusy &&
+    codeCooldown === 0 &&
+    !registerBusy &&
+    !registerSuccess;
 
   const submitLogin = async () => {
     if (!canLogin) return;
@@ -197,7 +303,8 @@ export default function LoginPage({ onAuthenticated }: Props) {
     const startedAt = performance.now();
     try {
       const email = loginEmail.trim();
-      const result = await login(email, loginPassword, remember);
+      const accessToken = await signInWithCloudBase(email, loginPassword);
+      const result = await cloudbaseLogin(accessToken, remember);
       setLoginSuccess(true);
       // 从点击登录起算，整段至少 0.5 秒；网络慢时按真实耗时，不额外补偿
       const remaining = Math.max(0, 500 - (performance.now() - startedAt));
@@ -233,9 +340,10 @@ export default function LoginPage({ onAuthenticated }: Props) {
     setRegisterError(null);
     setCodeBusy(true);
     try {
-      const result = await sendEmailCode(regEmail.trim(), 'register');
+      const handle = await signUpWithCloudBase(regEmail.trim(), regPassword);
+      signUpHandleRef.current = handle;
       Toast.success({ content: `验证码已发送至 ${regEmail.trim()}`, duration: 3 });
-      setCodeCooldown(result.cooldownSeconds);
+      setCodeCooldown(60);
     } catch (err) {
       const message = friendlyError(err);
       setRegisterError(message);
@@ -255,13 +363,14 @@ export default function LoginPage({ onAuthenticated }: Props) {
     setRegisterError(null);
     setRegisterBusy(true);
     try {
-      const username = usernameFromEmail(regEmail.trim());
-      await register({
-        username,
-        password: regPassword,
-        email: regEmail.trim(),
-        emailCode: regEmailCode.trim(),
-      });
+      const handle = signUpHandleRef.current;
+      if (!handle) {
+        setRegisterError('请先点击「获取验证码」');
+        return;
+      }
+      const accessToken = await handle.verifyOtp(regEmailCode.trim());
+      await cloudbaseLogin(accessToken);
+      signUpHandleRef.current = null;
       setRegisterSuccess(true);
       successTimerRef.current = window.setTimeout(() => {
         successTimerRef.current = null;
@@ -521,13 +630,21 @@ export default function LoginPage({ onAuthenticated }: Props) {
                       key={social.id}
                       htmlType="button"
                       className="login-social btn-semi"
-                      onClick={() => Toast.info({ content: '该功能正在开发中，敬请期待', duration: 2.5 })}
+                      disabled={oauthPending === social.provider}
+                      onClick={() => {
+                        void startOAuthLogin(social.provider);
+                      }}
                     >
                       {social.icon}
                       {social.label}
                     </Button>
                   ))}
                 </div>
+                {oauthPending && (
+                  <div className="login-oauth-status" role="status">
+                    正在等待浏览器完成登录…
+                  </div>
+                )}
               </>
             )}
           </div>
