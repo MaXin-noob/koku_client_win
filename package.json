@@ -11,6 +11,7 @@
     "tauri": "tauri"
   },
   "dependencies": {
+    "@cloudbase/js-sdk": "^3.11.4",
     "@douyinfe/semi-icons": "^2.105.2",
     "@douyinfe/semi-ui": "^2.105.2",
     "@tauri-apps/api": "^2",

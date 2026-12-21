@@ -30,10 +30,6 @@ export function saveSession(session: LoginResponse): void {
   sessionStorage.setItem(SESSION_KEY, JSON.stringify(session));
 }
 
-export function clearSession(): void {
-  sessionStorage.removeItem(SESSION_KEY);
-}
-
 /** 「保持登录」长期令牌：本地只存 token 与过期时间（由登录响应 rememberToken/rememberTokenExpiresAt 而来）。 */
 export function loadRememberToken(): StoredRememberToken | null {
   try {
