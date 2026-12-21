@@ -58,30 +58,12 @@ interface OverlayArea {
   size: OverlaySize;
 }
 
-function overlapArea(
-  x: number,
-  y: number,
-  width: number,
-  height: number,
-  mainX: number,
-  mainY: number,
-  mainWidth: number,
-  mainHeight: number,
-): number {
-  const left = Math.max(x, mainX);
-  const right = Math.min(x + width, mainX + mainWidth);
-  const top = Math.max(y, mainY);
-  const bottom = Math.min(y + height, mainY + mainHeight);
-  if (right <= left || bottom <= top) return 0;
-  return (right - left) * (bottom - top);
-}
-
-/** 选一个 workArea 内且不与主窗口重叠的浮窗位置。 */
+/** 选一个 workArea 内贴屏幕边缘的浮窗位置：窗口距边缘 10px（.so-root 左侧 20px 光晕留白后，可见圆环约 30px）。 */
 export function pickSpeakingOverlayPosition(
   workArea: OverlayArea,
   overlaySize: OverlaySize,
-  mainPosition: OverlayPoint,
-  mainSize: OverlaySize,
+  _mainPosition: OverlayPoint,
+  _mainSize: OverlaySize,
   side: SpeakingOverlaySide,
 ): OverlayPoint {
   const areaX = workArea.position.x;
@@ -91,55 +73,10 @@ export function pickSpeakingOverlayPosition(
   const overlayWidth = overlaySize.width;
   const overlayHeight = overlaySize.height;
   const centerY = areaY + Math.round((areaHeight - overlayHeight) / 2);
-
-  const leftEdgeX = areaX + 16;
-  const rightEdgeX = areaX + areaWidth - overlayWidth - 16;
-  const preferredX = side === 'right' ? rightEdgeX : leftEdgeX;
-  const oppositeX = side === 'right' ? leftEdgeX : rightEdgeX;
-  const mainLeftX = mainPosition.x - overlayWidth - 8;
-  const mainRightX = mainPosition.x + mainSize.width + 8;
-  const topY = areaY + 16;
-  const bottomY = areaY + areaHeight - overlayHeight - 16;
-
-  const candidates: OverlayPoint[] = [
-    { x: preferredX, y: centerY },
-    { x: oppositeX, y: centerY },
-    { x: mainLeftX, y: centerY },
-    { x: mainRightX, y: centerY },
-    { x: preferredX, y: topY },
-    { x: preferredX, y: bottomY },
-    { x: leftEdgeX, y: topY },
-    { x: rightEdgeX, y: topY },
-    { x: leftEdgeX, y: bottomY },
-    { x: rightEdgeX, y: bottomY },
-  ];
-
-  let fallback: OverlayPoint = { x: preferredX, y: centerY };
-  let minOverlap = Number.POSITIVE_INFINITY;
-  for (const candidate of candidates) {
-    const inside =
-      candidate.x >= areaX &&
-      candidate.y >= areaY &&
-      candidate.x + overlayWidth <= areaX + areaWidth &&
-      candidate.y + overlayHeight <= areaY + areaHeight;
-    if (!inside) continue;
-    const overlap = overlapArea(
-      candidate.x,
-      candidate.y,
-      overlayWidth,
-      overlayHeight,
-      mainPosition.x,
-      mainPosition.y,
-      mainSize.width,
-      mainSize.height,
-    );
-    if (overlap === 0) return candidate;
-    if (overlap < minOverlap) {
-      minOverlap = overlap;
-      fallback = candidate;
-    }
-  }
-  return fallback;
+  const edgeX = side === 'right'
+    ? areaX + areaWidth - overlayWidth - 10
+    : areaX + 10;
+  return { x: edgeX, y: centerY };
 }
 
 /**

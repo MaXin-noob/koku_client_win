@@ -71,3 +71,44 @@ jobs:
           gh release download "$TAG" --pattern latest.json --clobber --dir release-meta
           node -e "const fs=require('fs');const p='release-meta/latest.json';const data=JSON.parse(fs.readFileSync(p,'utf8'));data.mandatory=process.env.MANDATORY_UPDATE==='true';fs.writeFileSync(p,JSON.stringify(data));"
           gh release upload "$TAG" release-meta/latest.json --clobber
+
+      - name: Upload updater files to CloudBase Storage
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          CLOUDBASE_API_KEY: ${{ secrets.CLOUDBASE_API_KEY }}
+          CLOUDBASE_API_BASE: https://mcp-d8g7q8ars1c8af365.api.tcloudbasegateway.com
+          CLOUDBASE_STORAGE_BUCKET: kuko-files
+          CLOUDBASE_PUBLIC_BASE: https://mcp-d8g7q8ars1c8af365.api.tcloudbasegateway.com/v1/storages/object/kuko-files
+        run: |
+          set -euo pipefail
+          if [ -z "${CLOUDBASE_API_KEY:-}" ]; then
+            echo "CLOUDBASE_API_KEY secret is not set" >&2
+            exit 1
+          fi
+          VERSION=$(node -p "require('./package.json').version")
+          TAG="v${VERSION}"
+          mkdir -p cloudbase-update
+          gh release download "$TAG" --dir cloudbase-update --clobber
+          node -e "const fs=require('fs');const p='cloudbase-update/latest.json';const data=JSON.parse(fs.readFileSync(p,'utf8'));const v=require('./package.json').version;const base=process.env.CLOUDBASE_PUBLIC_BASE+'/updates/v'+v;const urls={'windows-x86_64':base+'/KUKO_'+v+'_x64_en-US.msi','windows-x86_64-msi':base+'/KUKO_'+v+'_x64_en-US.msi','windows-x86_64-nsis':base+'/KUKO_'+v+'_x64-setup.exe'};for(const [k,u] of Object.entries(urls)){if(data.platforms&&data.platforms[k])data.platforms[k].url=u;}fs.writeFileSync(p,JSON.stringify(data));"
+
+          upload() {
+            local key="$1"
+            local file="$2"
+            local content_type="$3"
+            curl -fsS -X POST "${CLOUDBASE_API_BASE}/v1/storages/object/${CLOUDBASE_STORAGE_BUCKET}/${key}" \
+              -H "Authorization: Bearer ${CLOUDBASE_API_KEY}" \
+              -H "Content-Type: ${content_type}" \
+              -H "x-upsert: true" \
+              --data-binary @"${file}"
+            echo "Uploaded ${key}"
+          }
+
+          upload "updates/latest.json" "cloudbase-update/latest.json" "application/json"
+          for f in "KUKO_${VERSION}_x64-setup.exe" "KUKO_${VERSION}_x64-setup.exe.sig" "KUKO_${VERSION}_x64_en-US.msi" "KUKO_${VERSION}_x64_en-US.msi.sig"; do
+            upload "updates/v${VERSION}/${f}" "cloudbase-update/${f}" "application/octet-stream"
+          done
+
+          curl -fsS "${CLOUDBASE_PUBLIC_BASE}/updates/latest.json" | grep -q "${CLOUDBASE_PUBLIC_BASE}"
+          echo "CloudBase latest.json verified"
