@@ -1,4 +1,4 @@
-import VERTC, { MediaType, StreamIndex, type IRTCEngine } from '@volcengine/rtc';
+import VERTC, { MediaType, NetworkQuality, StreamIndex, type IRTCEngine } from '@volcengine/rtc';
 
 export type RtcVoiceGateMode = 'normal' | 'vad' | 'ptt';
 
@@ -11,6 +11,18 @@ const VAD_REPORT_INTERVAL_MS = 200;
 const VAD_VOLUME_THRESHOLD = 26;
 /** 话音低于阈值后的尾音保持时间（毫秒），避免吞字 */
 const VAD_HOLD_MS = 600;
+/** 延迟统计兜底轮询间隔（毫秒） */
+const STATS_FALLBACK_INTERVAL_MS = 2000;
+/** onNetworkQuality 的质量文本兜底映射（数值越大越差） */
+const NETWORK_QUALITY_LABELS: Record<number, string> = {
+  [NetworkQuality.UNKNOWN]: '未知',
+  [NetworkQuality.EXCELLENT]: '优',
+  [NetworkQuality.GOOD]: '良',
+  [NetworkQuality.POOR]: '中',
+  [NetworkQuality.BAD]: '差',
+  [NetworkQuality.VBAD]: '极差',
+  [NetworkQuality.DOWN]: '已断开',
+};
 
 export interface RtcVoiceJoinOptions {
   appId: string;
@@ -37,6 +49,8 @@ export interface RtcVoiceStats {
   latencyMs: number | null;
   /** 原始丢包率 0..1：取本地（上行）与远端（下行）audioLossRate 的较大值 */
   lossRate: number | null;
+  /** 无毫秒延迟时的网络质量文本兜底（优/良/中/差/极差/已断开/未知） */
+  networkQualityLabel: string | null;
 }
 
 export function rtcErrorMessage(error: unknown): string {
@@ -75,6 +89,8 @@ export class RtcVoiceSession {
   private remoteRtt: number | null = null;
   private remoteTotalRtt: number | null = null;
   private remoteLossRate: number | null = null;
+  private networkQualityLabel: string | null = null;
+  private statsPollTimer: number | null = null;
   private readonly onStats?: (stats: RtcVoiceStats | null) => void;
 
   constructor(
@@ -89,11 +105,13 @@ export class RtcVoiceSession {
   }
 
   private resetStats(): void {
+    this.stopStatsPolling();
     this.localRtt = null;
     this.localLossRate = null;
     this.remoteRtt = null;
     this.remoteTotalRtt = null;
     this.remoteLossRate = null;
+    this.networkQualityLabel = null;
     this.onStats?.(null);
   }
 
@@ -103,10 +121,11 @@ export class RtcVoiceSession {
       (value): value is number => value !== null,
     );
     const lossRate = losses.length > 0 ? Math.max(...losses) : null;
+    const networkQualityLabel = this.networkQualityLabel;
     this.onStats?.(
-      latency === null && lossRate === null
+      latency === null && lossRate === null && networkQualityLabel === null
         ? null
-        : { latencyMs: latency === null ? null : Math.round(latency), lossRate },
+        : { latencyMs: latency === null ? null : Math.round(latency), lossRate, networkQualityLabel },
     );
   }
 
@@ -115,6 +134,52 @@ export class RtcVoiceSession {
       window.clearTimeout(this.vadTimer);
       this.vadTimer = null;
     }
+  }
+
+  private stopStatsPolling(): void {
+    if (this.statsPollTimer !== null) {
+      window.clearInterval(this.statsPollTimer);
+      this.statsPollTimer = null;
+    }
+  }
+
+  /** 兜底轮询：onLocalStreamStats 的 audioStats.rtt 可能缺失，改从 getLocalAudioStats/getRemoteAudioStats 取。 */
+  private pollAudioStats(): void {
+    const engine = this.engine;
+    if (!engine) return;
+    try {
+      const localAudio = engine.getLocalAudioStats()?.mainAudioStats;
+      if (localAudio) {
+        if (Number.isFinite(localAudio.rtt) && localAudio.rtt > 0) this.localRtt = localAudio.rtt;
+        if (Number.isFinite(localAudio.audioLossRate)) this.localLossRate = localAudio.audioLossRate;
+      }
+      let remoteRtt: number | null = null;
+      let remoteTotalRtt: number | null = null;
+      let remoteLossRate: number | null = null;
+      for (const list of Object.values(engine.getRemoteAudioStats() ?? {})) {
+        for (const userStats of list ?? []) {
+          const audio = userStats?.mainAudioStats;
+          if (!audio) continue;
+          if (Number.isFinite(audio.rtt) && audio.rtt > 0) remoteRtt = Math.max(remoteRtt ?? 0, audio.rtt);
+          if (Number.isFinite(audio.totalRtt) && audio.totalRtt > 0) {
+            remoteTotalRtt = Math.max(remoteTotalRtt ?? 0, audio.totalRtt);
+          }
+          if (Number.isFinite(audio.audioLossRate)) remoteLossRate = Math.max(remoteLossRate ?? 0, audio.audioLossRate);
+        }
+      }
+      if (remoteRtt !== null) this.remoteRtt = remoteRtt;
+      if (remoteTotalRtt !== null) this.remoteTotalRtt = remoteTotalRtt;
+      if (remoteLossRate !== null) this.remoteLossRate = remoteLossRate;
+      this.emitStats();
+    } catch {
+      // 统计接口偶发失败不影响通话
+    }
+  }
+
+  private startStatsPolling(): void {
+    this.stopStatsPolling();
+    this.pollAudioStats();
+    this.statsPollTimer = window.setInterval(() => this.pollAudioStats(), STATS_FALLBACK_INTERVAL_MS);
   }
 
   private emitSpeakingUsers(): void {
@@ -315,19 +380,21 @@ export class RtcVoiceSession {
     });
     engine.on(VERTC.events.onLocalStreamStats, (stats) => {
       if (stats.isScreen) return;
-      this.localRtt = Number.isFinite(stats.audioStats.rtt) ? stats.audioStats.rtt : null;
-      this.localLossRate = Number.isFinite(stats.audioStats.audioLossRate)
-        ? stats.audioStats.audioLossRate
-        : null;
+      if (Number.isFinite(stats.audioStats.rtt) && stats.audioStats.rtt > 0) this.localRtt = stats.audioStats.rtt;
+      if (Number.isFinite(stats.audioStats.audioLossRate)) this.localLossRate = stats.audioStats.audioLossRate;
       this.emitStats();
     });
     engine.on(VERTC.events.onRemoteStreamStats, (stats) => {
       if (stats.isScreen) return;
-      this.remoteRtt = Number.isFinite(stats.audioStats.rtt) ? stats.audioStats.rtt : null;
-      this.remoteTotalRtt = Number.isFinite(stats.audioStats.totalRtt) ? stats.audioStats.totalRtt : null;
-      this.remoteLossRate = Number.isFinite(stats.audioStats.audioLossRate)
-        ? stats.audioStats.audioLossRate
-        : null;
+      if (Number.isFinite(stats.audioStats.rtt) && stats.audioStats.rtt > 0) this.remoteRtt = stats.audioStats.rtt;
+      if (Number.isFinite(stats.audioStats.totalRtt) && stats.audioStats.totalRtt > 0) {
+        this.remoteTotalRtt = stats.audioStats.totalRtt;
+      }
+      if (Number.isFinite(stats.audioStats.audioLossRate)) this.remoteLossRate = stats.audioStats.audioLossRate;
+      this.emitStats();
+    });
+    engine.on(VERTC.events.onNetworkQuality, (uplinkQuality, downlinkQuality) => {
+      this.networkQualityLabel = NETWORK_QUALITY_LABELS[Math.max(uplinkQuality, downlinkQuality)] ?? '未知';
       this.emitStats();
     });
     engine.on(VERTC.events.onLocalAudioPropertiesReport, (event) => {
@@ -368,6 +435,7 @@ export class RtcVoiceSession {
       await this.syncMicState();
       this.applyCaptureVolume();
       this.applyPlaybackVolume();
+      this.startStatsPolling();
     } catch (error) {
       this.resetStats();
       this.notifyError(error);

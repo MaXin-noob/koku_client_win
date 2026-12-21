@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { Button } from '@douyinfe/semi-ui';
 
 interface Props {
   open: boolean;
@@ -65,9 +66,9 @@ export default function HumanVerification({ open, onCancel, onVerified }: Props)
   return (
     <div className="hv-overlay">
       <div className="hv-modal" role="dialog" aria-modal="true" aria-labelledby="hv-title">
-        <button className="hv-close" type="button" aria-label="关闭" onClick={onCancel}>
+        <Button className="hv-close" htmlType="button" theme="borderless" type="tertiary" aria-label="关闭" onClick={onCancel}>
           ×
-        </button>
+        </Button>
         <h2 id="hv-title" className="hv-title">
           安全验证
         </h2>
@@ -122,9 +123,9 @@ export default function HumanVerification({ open, onCancel, onVerified }: Props)
         </div>
 
         <div className="hv-actions">
-          <button className="hv-cancel" type="button" onClick={onCancel}>
+          <Button className="hv-cancel" htmlType="button" theme="borderless" type="tertiary" onClick={onCancel}>
             取消
-          </button>
+          </Button>
         </div>
       </div>
     </div>

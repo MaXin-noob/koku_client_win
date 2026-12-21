@@ -46,22 +46,28 @@
   margin-bottom: 14px;
 }
 
-.ad-tab {
+.ad-tab,
+.ad-tab.semi-button {
   border: 0;
   border-radius: 8px;
   padding: 7px 14px;
+  height: auto;
+  line-height: inherit;
   background: transparent;
   color: var(--mp-text-2);
   font: inherit;
   font-size: 14px;
+  font-weight: 400;
   cursor: pointer;
 }
 
-.ad-tab:hover {
+.ad-tab:hover,
+.ad-tab.semi-button:hover {
   background: #eef4f8;
 }
 
-.ad-tab.is-active {
+.ad-tab.is-active,
+.ad-tab.semi-button.is-active {
   background: var(--mp-green-soft);
   color: var(--mp-green-deep);
   font-weight: 700;

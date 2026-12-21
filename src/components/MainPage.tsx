@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Avatar, Button, Collapse, Dropdown, Empty, List, Popover, Spin, TextArea, Toast, Typography } from '@douyinfe/semi-ui';
+import { Avatar, Button, Collapse, Dropdown, Empty, List, Popover, Spin, Toast, Typography } from '@douyinfe/semi-ui';
 import {
   IconChevronDown,
   IconChevronRight,
@@ -14,7 +14,6 @@ import {
   IconMuteStroked,
   IconPaperclip,
   IconSignal,
-  IconUserGroup,
   IconVolume2,
 } from '@douyinfe/semi-icons';
 import './main-page.css';
@@ -24,14 +23,12 @@ import {
   getServerSettings,
   joinRoom,
   leaveRoom,
-  leaveRoomPresence,
   listRoomMessages,
   listRoomMembers,
   listRooms,
   presenceWebSocketUrl,
   sendRoomMessage,
   setAway,
-  touchRoomPresence,
   uploadChatAttachment,
   pokeRoomMember,
   type ChatMessage,
@@ -177,13 +174,12 @@ export default function MainPage({ user, sessionToken, onUserChange }: MainPageP
   const [roomsLoading, setRoomsLoading] = useState(true);
   const [roomsError, setRoomsError] = useState<string | null>(null);
   const [activeRoomId, setActiveRoomId] = useState<string | null>(null);
-  const activeRoomIdRef = useRef<string | null>(activeRoomId);
-  activeRoomIdRef.current = activeRoomId;
   const [enteringRoomId, setEnteringRoomId] = useState<string | null>(null);
   const [leavingRoomId, setLeavingRoomId] = useState<string | null>(null);
   const [roomMembers, setRoomMembers] = useState<RoomMember[]>([]);
   const [roomMembersLoading, setRoomMembersLoading] = useState(false);
   const [announcement, setAnnouncement] = useState('游戏同好交流群');
+  const [announcementPopup, setAnnouncementPopup] = useState<string | null>(null);
   const [serverName, setServerName] = useState('KUKO');
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [messagesLoading, setMessagesLoading] = useState(false);
@@ -211,7 +207,9 @@ export default function MainPage({ user, sessionToken, onUserChange }: MainPageP
   const voiceSessionRef = useRef<RtcVoiceSession | null>(null);
   const messagesRef = useRef<HTMLDivElement | null>(null);
   const scrollAnchorRef = useRef<'bottom' | { height: number; top: number } | null>(null);
-  const presenceCountsRef = useRef<Record<string, number>>({});
+  const composerRef = useRef<HTMLTextAreaElement | null>(null);
+  const composerComposingRef = useRef(false);
+  const announcementPopupShownRef = useRef(false);
   const pttMode = voiceSettings.pttEnabled || voiceSettings.vadMode === 'ptt';
   const voiceGateMode: RtcVoiceGateMode = pttMode
     ? 'ptt'
@@ -239,6 +237,16 @@ export default function MainPage({ user, sessionToken, onUserChange }: MainPageP
       // 本地存储不可用时忽略
     }
   }, [memberVolumes]);
+
+  useEffect(() => {
+    const node = composerRef.current;
+    if (!node) return;
+    const raf = window.requestAnimationFrame(() => {
+      node.style.height = 'auto';
+      node.style.height = `${Math.min(208, Math.max(73, node.scrollHeight))}px`;
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [composerText]);
 
   useEffect(() => {
     if (!settingsOpen || !settingsScrollToVoice) return;
@@ -477,18 +485,12 @@ export default function MainPage({ user, sessionToken, onUserChange }: MainPageP
     void voiceSessionRef.current?.setDevices(voiceSettings.micDeviceId, voiceSettings.speakerDeviceId);
   }, [voiceSettings.micDeviceId, voiceSettings.speakerDeviceId]);
 
-  const mergePresenceCounts = (items: RoomListItem[]): RoomListItem[] =>
-    items.map((room) => {
-      const count = presenceCountsRef.current[room.id];
-      return count === undefined ? room : { ...room, onlineCount: count };
-    });
-
   const loadRooms = async () => {
     setRoomsLoading(true);
     setRoomsError(null);
     try {
       const data = await listRooms(sessionToken);
-      const items = mergePresenceCounts(data.items ?? []);
+      const items = data.items ?? [];
       setRooms(items);
       setRoomTotal(data.total ?? 0);
     } catch (error) {
@@ -503,7 +505,7 @@ export default function MainPage({ user, sessionToken, onUserChange }: MainPageP
   const refreshRooms = async () => {
     try {
       const data = await listRooms(sessionToken);
-      setRooms(mergePresenceCounts(data.items ?? []));
+      setRooms(data.items ?? []);
       setRoomTotal(data.total ?? 0);
     } catch {
       // 静默刷新失败不影响当前界面
@@ -524,61 +526,10 @@ export default function MainPage({ user, sessionToken, onUserChange }: MainPageP
   }, [sessionToken]);
 
   useEffect(() => {
-    if (!activeRoomId) return;
-    let active = true;
-    const roomId = activeRoomId;
-    const applyOnlineCount = (onlineCount: number) => {
-      if (!active) return;
-      presenceCountsRef.current[roomId] = onlineCount;
-      setRooms((prev) => prev.map((room) => (room.id === roomId ? { ...room, onlineCount } : room)));
-    };
-    void touchRoomPresence(sessionToken, roomId)
-      .then((data) => applyOnlineCount(data.onlineCount))
-      .catch(() => {});
-    const timer = window.setInterval(() => {
-      void touchRoomPresence(sessionToken, roomId)
-        .then((data) => applyOnlineCount(data.onlineCount))
-        .catch(() => {});
-    }, 15_000);
-    return () => {
-      active = false;
-      window.clearInterval(timer);
-      void leaveRoomPresence(sessionToken, roomId)
-        .then((data) => {
-          presenceCountsRef.current[data.roomId] = data.onlineCount;
-          setRooms((prev) =>
-            prev.map((room) => (room.id === data.roomId ? { ...room, onlineCount: data.onlineCount } : room)),
-          );
-        })
-        .catch(() => {});
-    };
-  }, [activeRoomId, sessionToken]);
-
-  useEffect(() => {
-    presenceCountsRef.current = {};
     let disposed = false;
     let socket: WebSocket | null = null;
     let retryTimer: number | null = null;
     let retryDelay = 1000;
-    let memberRefreshTimer: number | null = null;
-    let memberRefreshSeq = 0;
-
-    const scheduleMemberRefresh = () => {
-      if (memberRefreshTimer !== null) window.clearTimeout(memberRefreshTimer);
-      memberRefreshTimer = window.setTimeout(() => {
-        memberRefreshTimer = null;
-        const roomId = activeRoomIdRef.current;
-        if (!roomId) return;
-        const seq = ++memberRefreshSeq;
-        listRoomMembers(sessionToken, roomId)
-          .then((data) => {
-            if (!disposed && seq === memberRefreshSeq && activeRoomIdRef.current === roomId) {
-              setRoomMembers(data.items ?? []);
-            }
-          })
-          .catch(() => {});
-      }, 120);
-    };
 
     const connect = () => {
       if (disposed) return;
@@ -590,9 +541,6 @@ export default function MainPage({ user, sessionToken, onUserChange }: MainPageP
         try {
           const message = JSON.parse(String(event.data)) as {
             type?: string;
-            counts?: Record<string, number>;
-            roomId?: string;
-            onlineCount?: number;
             userId?: number;
             away?: boolean;
             fromUserId?: number;
@@ -600,24 +548,7 @@ export default function MainPage({ user, sessionToken, onUserChange }: MainPageP
             targetUserId?: number;
             message?: string;
           };
-          if (message.type === 'presence_snapshot' && message.counts) {
-            const counts = message.counts;
-            presenceCountsRef.current = { ...counts };
-            setRooms((prev) =>
-              prev.map((room) => ({ ...room, onlineCount: counts[room.id] ?? 0 })),
-            );
-          } else if (
-            message.type === 'presence_update' &&
-            typeof message.roomId === 'string' &&
-            typeof message.onlineCount === 'number'
-          ) {
-            const { roomId, onlineCount } = message;
-            presenceCountsRef.current = { ...presenceCountsRef.current, [roomId]: onlineCount };
-            setRooms((prev) =>
-              prev.map((room) => (room.id === roomId ? { ...room, onlineCount } : room)),
-            );
-            if (roomId === activeRoomIdRef.current) scheduleMemberRefresh();
-          } else if (
+          if (
             message.type === 'away_update' &&
             typeof message.userId === 'number' &&
             typeof message.away === 'boolean'
@@ -658,7 +589,6 @@ export default function MainPage({ user, sessionToken, onUserChange }: MainPageP
 
     return () => {
       disposed = true;
-      if (memberRefreshTimer !== null) window.clearTimeout(memberRefreshTimer);
       if (retryTimer !== null) window.clearTimeout(retryTimer);
       socket?.close();
     };
@@ -671,6 +601,11 @@ export default function MainPage({ user, sessionToken, onUserChange }: MainPageP
         if (!cancelled) {
           setAnnouncement(data.announcement);
           setServerName(data.serverName ?? 'KUKO');
+          if (!announcementPopupShownRef.current) {
+            announcementPopupShownRef.current = true;
+            const announcementText = String(data.announcement ?? '').trim();
+            if (announcementText) setAnnouncementPopup(announcementText);
+          }
         }
       })
       .catch(() => {});
@@ -678,6 +613,12 @@ export default function MainPage({ user, sessionToken, onUserChange }: MainPageP
       cancelled = true;
     };
   }, [sessionToken, adminOpen]);
+
+  useEffect(() => {
+    if (!announcementPopup) return;
+    const timer = window.setTimeout(() => setAnnouncementPopup(null), 5_000);
+    return () => window.clearTimeout(timer);
+  }, [announcementPopup]);
 
   useEffect(() => {
     if (!activeRoomId) {
@@ -865,7 +806,7 @@ export default function MainPage({ user, sessionToken, onUserChange }: MainPageP
       setRoomMembers([]);
       Toast.success('已离开频道');
       const data = await listRooms(sessionToken);
-      setRooms(mergePresenceCounts(data.items ?? []));
+      setRooms(data.items ?? []);
       setRoomTotal(data.total ?? 0);
     } catch (error) {
       Toast.error(friendlyError(error));
@@ -923,21 +864,23 @@ export default function MainPage({ user, sessionToken, onUserChange }: MainPageP
 
   if (settingsOpen) {
     return (
-      <UserSettingsPage
-        user={user}
-        sessionToken={sessionToken}
-        onUserChange={onUserChange}
-        outputGain={outputGain}
-        onOutputGainChange={(value) => {
-          setOutputGain(value);
-          if (value > 0) setOutputMuted(false);
-        }}
-        initialSection={settingsScrollToVoice ? 'voice' : 'profile'}
-        onClose={() => {
-          setSettingsOpen(false);
-          setSettingsScrollToVoice(false);
-        }}
-      />
+      <div className="mp-shell">
+        <UserSettingsPage
+          user={user}
+          sessionToken={sessionToken}
+          onUserChange={onUserChange}
+          outputGain={outputGain}
+          onOutputGainChange={(value) => {
+            setOutputGain(value);
+            if (value > 0) setOutputMuted(false);
+          }}
+          initialSection={settingsScrollToVoice ? 'voice' : 'profile'}
+          onClose={() => {
+            setSettingsOpen(false);
+            setSettingsScrollToVoice(false);
+          }}
+        />
+      </div>
     );
   }
 
@@ -958,7 +901,9 @@ export default function MainPage({ user, sessionToken, onUserChange }: MainPageP
               <span>已连接</span>
               <span className="mp-connection-latency">
                 <SignalBars />
-                {voiceStats?.latencyMs != null ? `${voiceStats.latencyMs} ms` : '—'}
+                {voiceStats?.latencyMs != null
+                  ? `${voiceStats.latencyMs} ms`
+                  : (voiceStats?.networkQualityLabel ?? '—')}
               </span>
             </div>
             <div className="mp-connection-name">
@@ -1022,7 +967,6 @@ export default function MainPage({ user, sessionToken, onUserChange }: MainPageP
                               </span>
                             )}
                             <span className="mp-channel-name">{room.name}</span>
-                            <span className="mp-channel-count">{room.onlineCount ?? 0} 人</span>
                           </div>
                           {active && (
                             <div className="mp-member-list">
@@ -1155,7 +1099,13 @@ export default function MainPage({ user, sessionToken, onUserChange }: MainPageP
                 </Dropdown.Menu>
               }
             >
-              <span className="mp-side-avatar-trigger" role="button" tabIndex={0} aria-label="打开用户菜单">
+              <Button
+                className="mp-side-avatar-trigger"
+                htmlType="button"
+                theme="borderless"
+                type="tertiary"
+                aria-label="打开用户菜单"
+              >
                 <Avatar
                   size="default"
                   src={user.avatar?.trim() || undefined}
@@ -1164,7 +1114,7 @@ export default function MainPage({ user, sessionToken, onUserChange }: MainPageP
                 >
                   {avatarInitial}
                 </Avatar>
-              </span>
+              </Button>
             </Dropdown>
             <div className="mp-side-user">
               <div className="mp-side-username">{displayName}</div>
@@ -1174,6 +1124,16 @@ export default function MainPage({ user, sessionToken, onUserChange }: MainPageP
               </div>
             </div>
             <div className="mp-side-actions">
+              <Button
+                className={`mp-side-away${away ? ' is-away' : ''}`}
+                theme="borderless"
+                type="tertiary"
+                icon={<IconMoon />}
+                aria-label={away ? '取消暂离' : '暂离'}
+                title={away ? '离开中，点击取消暂离' : '点击暂离'}
+                aria-pressed={away}
+                onClick={() => void handleToggleAway()}
+              />
               <VolumePopover
                 title="麦克风音量"
                 value={micGain}
@@ -1237,16 +1197,6 @@ export default function MainPage({ user, sessionToken, onUserChange }: MainPageP
                 />
               </VolumePopover>
             </div>
-            <Button
-              className={`mp-side-away${away ? ' is-away' : ''}`}
-              theme="borderless"
-              type="tertiary"
-              icon={<IconMoon />}
-              aria-label={away ? '取消暂离' : '暂离'}
-              title={away ? '离开中，点击取消暂离' : '点击暂离'}
-              aria-pressed={away}
-              onClick={() => void handleToggleAway()}
-            />
           </div>
         </aside>
 
@@ -1259,7 +1209,7 @@ export default function MainPage({ user, sessionToken, onUserChange }: MainPageP
                   <span className="mp-chat-name">{activeRoom ? activeRoom.name : '频道聊天'}</span>
                 </div>
                 <div className="mp-chat-sub">
-                  {activeRoom ? `${activeRoom.onlineCount ?? 0} 人在线` : '双击左侧频道进入'}
+                  {activeRoom ? '已进入频道' : '双击左侧频道进入'}
                 </div>
               </div>
             </header>
@@ -1350,17 +1300,22 @@ export default function MainPage({ user, sessionToken, onUserChange }: MainPageP
             </div>
             <div className="mp-composer">
               <div className="mp-composer-box">
-                <TextArea
+                <textarea
+                  ref={composerRef}
                   className="mp-composer-input"
-                  borderless
-                  composition
                   rows={1}
-                  autosize={{ minRows: 1, maxRows: 8 }}
                   placeholder={activeRoom ? `给 #${activeRoom.name} 发消息…` : '选择频道后即可发消息'}
                   value={composerText}
-                  onChange={setComposerText}
+                  onChange={(event) => setComposerText(event.target.value)}
+                  onCompositionStart={() => {
+                    composerComposingRef.current = true;
+                  }}
+                  onCompositionEnd={(event) => {
+                    composerComposingRef.current = false;
+                    setComposerText(event.currentTarget.value);
+                  }}
                   onKeyDown={(event) => {
-                    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+                    if (event.nativeEvent.isComposing || composerComposingRef.current || event.keyCode === 229) return;
                     if (event.key === 'Enter' && !event.shiftKey) {
                       event.preventDefault();
                       void handleSendMessage();
@@ -1377,15 +1332,17 @@ export default function MainPage({ user, sessionToken, onUserChange }: MainPageP
                     content={
                       <div className="mp-emoji-panel" role="listbox" aria-label="选择表情">
                         {CHAT_EMOJIS.map((emoji) => (
-                          <button
-                            type="button"
+                          <Button
+                            htmlType="button"
                             key={emoji}
                             className="mp-emoji-item"
+                            theme="borderless"
+                            type="tertiary"
                             aria-label={`表情 ${emoji}`}
                             onClick={() => handleSelectEmoji(emoji)}
                           >
                             {emoji}
-                          </button>
+                          </Button>
                         ))}
                       </div>
                     }
@@ -1501,20 +1458,16 @@ export default function MainPage({ user, sessionToken, onUserChange }: MainPageP
 
           <section className="mp-info-section">
             <div className="mp-info-label">
-              <IconUserGroup />
-              <span>在线成员</span>
-              <span className="mp-info-count">{activeRoom ? `${activeRoom.onlineCount ?? 0} 人` : '—'}</span>
-            </div>
-          </section>
-
-          <section className="mp-info-section">
-            <div className="mp-info-label">
               <IconSignal />
               <span>通话质量</span>
             </div>
             <div className="mp-quality-row">
               <span>网络延迟</span>
-              <strong>{voiceStats?.latencyMs != null ? `${voiceStats.latencyMs} ms` : '—'}</strong>
+              <strong>
+                {voiceStats?.latencyMs != null
+                  ? `${voiceStats.latencyMs} ms`
+                  : (voiceStats?.networkQualityLabel ?? '—')}
+              </strong>
             </div>
             <div className="mp-quality-row">
               <span>丢包率</span>
@@ -1526,6 +1479,27 @@ export default function MainPage({ user, sessionToken, onUserChange }: MainPageP
 
         </aside>
       </div>
+
+      {announcementPopup && (
+        <div className="mp-announcement-popup" role="dialog" aria-label="服务器公告">
+          <div className="mp-announcement-popup-head">
+            <span className="mp-announcement-popup-title">服务器公告</span>
+            <Button
+              htmlType="button"
+              className="mp-announcement-close"
+              theme="borderless"
+              type="tertiary"
+              aria-label="关闭公告"
+              onClick={() => setAnnouncementPopup(null)}
+            >
+              ×
+            </Button>
+          </div>
+          <div className="mp-announcement-popup-body">
+            <MarkdownText text={announcementPopup} />
+          </div>
+        </div>
+      )}
 
     </div>
   );

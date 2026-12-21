@@ -433,42 +433,50 @@ export default function AdminPage({
         </div>
 
         <div className="ad-tabs" role="tablist" aria-label="管理后台功能">
-          <button
-            type="button"
+          <Button
+            htmlType="button"
             role="tab"
             aria-selected={tab === 'channels'}
             className={`ad-tab${tab === 'channels' ? ' is-active' : ''}`}
+            theme="borderless"
+            type="tertiary"
             onClick={() => setTab('channels')}
           >
             频道管理
-          </button>
-          <button
-            type="button"
+          </Button>
+          <Button
+            htmlType="button"
             role="tab"
             aria-selected={tab === 'users'}
             className={`ad-tab${tab === 'users' ? ' is-active' : ''}`}
+            theme="borderless"
+            type="tertiary"
             onClick={() => setTab('users')}
           >
             用户管理
-          </button>
-          <button
-            type="button"
+          </Button>
+          <Button
+            htmlType="button"
             role="tab"
             aria-selected={tab === 'announcement'}
             className={`ad-tab${tab === 'announcement' ? ' is-active' : ''}`}
+            theme="borderless"
+            type="tertiary"
             onClick={() => setTab('announcement')}
           >
             服务器设置
-          </button>
-          <button
-            type="button"
+          </Button>
+          <Button
+            htmlType="button"
             role="tab"
             aria-selected={tab === 'storage'}
             className={`ad-tab${tab === 'storage' ? ' is-active' : ''}`}
+            theme="borderless"
+            type="tertiary"
             onClick={() => setTab('storage')}
           >
             存储设置
-          </button>
+          </Button>
         </div>
 
         {tab === 'channels' ? (

@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type ChangeEvent } from 'react';
-import { Avatar, Button, Input, Toast } from '@douyinfe/semi-ui';
+import { Avatar, Button, Checkbox, Input, Select, Toast } from '@douyinfe/semi-ui';
 import type { KukoUser } from '../api';
-import { changePassword, deleteAvatar, friendlyError, updateMe, uploadAvatar } from '../api';
+import { deleteAvatar, friendlyError, updateMe, uploadAvatar } from '../api';
+import { changeCloudBasePassword } from '../cloudbaseAuth';
 import {
   enumerateAudioDevices,
   readVoiceSettings,
@@ -24,6 +25,12 @@ const SETTINGS_SECTIONS: Array<{ key: UserSettingsSection; label: string }> = [
   { key: 'interaction', label: '互动' },
   { key: 'voice', label: '语音设置' },
 ];
+
+const SECTION_ANCHOR_PREFIX = 'us-cat-';
+
+function sectionAnchorId(section: UserSettingsSection): string {
+  return `${SECTION_ANCHOR_PREFIX}${section}`;
+}
 
 interface UserSettingsPageProps {
   user: KukoUser;
@@ -67,6 +74,9 @@ export default function UserSettingsPage({
   const [pokeText, setPokeText] = useState(() => readPokeText());
   const [audioInputs, setAudioInputs] = useState<AudioDeviceOption[]>([]);
   const [audioOutputs, setAudioOutputs] = useState<AudioDeviceOption[]>([]);
+  const contentRef = useRef<HTMLElement | null>(null);
+  const scrollLockRef = useRef(0);
+  const scrollLockTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -183,7 +193,7 @@ export default function UserSettingsPage({
     setPasswordError('');
     setPasswordBusy(true);
     try {
-      await changePassword(sessionToken, currentPassword, newPassword);
+      await changeCloudBasePassword(currentPassword, newPassword);
       setCurrentPassword('');
       setNewPassword('');
       setConfirmPassword('');
@@ -194,6 +204,64 @@ export default function UserSettingsPage({
       setPasswordBusy(false);
     }
   };
+
+  const scrollToSection = (section: UserSettingsSection, behavior: ScrollBehavior = 'smooth') => {
+    const main = contentRef.current;
+    if (!main) return;
+    const target = main.querySelector<HTMLElement>(`#${sectionAnchorId(section)}`);
+    if (!target) return;
+    const top =
+      target.getBoundingClientRect().top - main.getBoundingClientRect().top + main.scrollTop - 12;
+    main.scrollTo({ top: Math.max(0, top), behavior });
+  };
+
+  const updateActiveSectionFromScroll = () => {
+    const main = contentRef.current;
+    if (!main || Date.now() < scrollLockRef.current) return;
+    const threshold = main.scrollTop + 24;
+    let current: UserSettingsSection = SETTINGS_SECTIONS[0].key;
+    for (const item of SETTINGS_SECTIONS) {
+      const target = main.querySelector<HTMLElement>(`#${sectionAnchorId(item.key)}`);
+      if (!target) continue;
+      const top =
+        target.getBoundingClientRect().top - main.getBoundingClientRect().top + main.scrollTop;
+      if (top <= threshold) current = item.key;
+    }
+    if (main.scrollTop + main.clientHeight >= main.scrollHeight - 2) {
+      current = SETTINGS_SECTIONS[SETTINGS_SECTIONS.length - 1].key;
+    }
+    setActiveSection(current);
+  };
+
+  const handleSectionClick = (section: UserSettingsSection) => {
+    setActiveSection(section);
+    scrollLockRef.current = Date.now() + 800;
+    if (scrollLockTimerRef.current !== null) window.clearTimeout(scrollLockTimerRef.current);
+    scrollLockTimerRef.current = window.setTimeout(() => {
+      scrollLockRef.current = 0;
+      scrollLockTimerRef.current = null;
+    }, 800);
+    scrollToSection(section);
+  };
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setActiveSection(initialSection);
+      scrollLockRef.current = Date.now() + 800;
+      scrollToSection(initialSection);
+      scrollLockTimerRef.current = window.setTimeout(() => {
+        scrollLockRef.current = 0;
+        scrollLockTimerRef.current = null;
+      }, 800);
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [initialSection]);
+
+  useEffect(() => {
+    const handleResize = () => updateActiveSectionFromScroll();
+    window.addEventListener('resize', handleResize);
+    return () => window.removeEventListener('resize', handleResize);
+  }, []);
 
   return (
     <div className="us-settings-page">
@@ -207,21 +275,22 @@ export default function UserSettingsPage({
       <div className="us-settings-body">
         <nav className="us-settings-nav" aria-label="设置分类">
           {SETTINGS_SECTIONS.map((item) => (
-            <button
+            <Button
               key={item.key}
-              type="button"
+              htmlType="button"
+              theme="borderless"
+              type="tertiary"
               className={`us-settings-nav-item${activeSection === item.key ? ' is-active' : ''}`}
               aria-current={activeSection === item.key ? 'page' : undefined}
-              onClick={() => setActiveSection(item.key)}
+              onClick={() => handleSectionClick(item.key)}
             >
               {item.label}
-            </button>
+            </Button>
           ))}
         </nav>
 
-        <main className="us-settings-main">
-          {activeSection === 'profile' && (
-            <div className="us-settings-panel" aria-label="个人资料">
+        <main ref={contentRef} className="us-settings-main" onScroll={updateActiveSectionFromScroll}>
+          <section id="us-cat-profile" className="us-settings-panel" aria-label="个人资料">
               <h2 className="us-settings-panel-title">个人资料</h2>
               <div className="us-profile">
                 <Avatar size="large" src={avatarSrc} className="us-avatar">
@@ -289,11 +358,9 @@ export default function UserSettingsPage({
                 <Input aria-label="邮箱" value={user.email} disabled composition />
                 <p className="us-desc">邮箱不可修改。</p>
               </section>
-            </div>
-          )}
+          </section>
 
-          {activeSection === 'security' && (
-            <div className="us-settings-panel" aria-label="账号安全">
+          <section id="us-cat-security" className="us-settings-panel" aria-label="账号安全">
               <h2 className="us-settings-panel-title">账号安全</h2>
               <section className="us-section">
                 <h3 className="us-section-title">修改密码</h3>
@@ -333,11 +400,9 @@ export default function UserSettingsPage({
                   </Button>
                 </div>
               </section>
-            </div>
-          )}
+          </section>
 
-          {activeSection === 'interaction' && (
-            <div className="us-settings-panel" aria-label="互动">
+          <section id="us-cat-interaction" className="us-settings-panel" aria-label="互动">
               <h2 className="us-settings-panel-title">互动</h2>
               <section className="us-section">
                 <h3 className="us-section-title">戳一戳</h3>
@@ -358,88 +423,87 @@ export default function UserSettingsPage({
                 </div>
                 <p className="us-desc">别人被你戳时看到的内容；留空则显示默认的「戳了你一下」。</p>
               </section>
-            </div>
-          )}
+          </section>
 
-          {activeSection === 'voice' && (
-            <section id="us-voice-section" className="us-settings-panel us-voice-section" aria-label="语音设置">
+          <section id="us-cat-voice" className="us-settings-panel us-voice-section" aria-label="语音设置">
+              <span id="us-voice-section" aria-hidden="true" />
               <h2 className="us-settings-panel-title">语音设置</h2>
               <h3 className="us-voice-heading">麦克风</h3>
               <div className="us-field-row">
                 <label className="us-field-label" htmlFor="us-mic-device">捕获设备</label>
-                <select
+                <Select
                   id="us-mic-device"
                   className="us-field-select"
+                  aria-label="捕获设备"
                   value={voiceSettings.micDeviceId}
-                  onChange={(event) => changeVoiceSettings({ micDeviceId: event.target.value })}
+                  onChange={(value) => changeVoiceSettings({ micDeviceId: String(value) })}
                 >
-                  <option value="">系统默认设备</option>
+                  <Select.Option value="">系统默认设备</Select.Option>
                   {audioInputs.map((device) => (
-                    <option key={device.deviceId || device.label} value={device.deviceId}>
+                    <Select.Option key={device.deviceId || device.label} value={device.deviceId}>
                       {device.label}
-                    </option>
+                    </Select.Option>
                   ))}
-                </select>
+                </Select>
               </div>
               {audioInputs.length === 0 && <p className="us-desc">未检测到音频输入设备，将使用系统默认设备。</p>}
-              <label className="us-check-row">
-                <input
-                  type="checkbox"
-                  checked={voiceSettings.pttEnabled}
-                  onChange={(event) => changeVoiceSettings({ pttEnabled: event.target.checked })}
-                />
-                <span>按键通话（PTT）</span>
-              </label>
+              <Checkbox
+                className="us-check-row"
+                checked={voiceSettings.pttEnabled}
+                onChange={(event) => changeVoiceSettings({ pttEnabled: event.target.checked })}
+              >
+                按键通话（PTT）
+              </Checkbox>
               <div className="us-field-row">
                 <label className="us-field-label" htmlFor="us-vad-mode">语音活动检测（VAD）模式</label>
-                <select
+                <Select
                   id="us-vad-mode"
                   className="us-field-select"
+                  aria-label="语音活动检测（VAD）模式"
                   value={voiceSettings.vadMode}
-                  onChange={(event) =>
-                    changeVoiceSettings({ vadMode: event.target.value as VoiceSettings['vadMode'] })
+                  onChange={(value) =>
+                    changeVoiceSettings({ vadMode: value as VoiceSettings['vadMode'] })
                   }
                 >
-                  <option value="auto">自动</option>
-                  <option value="activity">语音活动检测</option>
-                  <option value="ptt">按键通话</option>
-                </select>
+                  <Select.Option value="auto">自动</Select.Option>
+                  <Select.Option value="activity">语音活动检测</Select.Option>
+                  <Select.Option value="ptt">按键通话</Select.Option>
+                </Select>
               </div>
-              <label className="us-check-row">
-                <input
-                  type="checkbox"
-                  checked={voiceSettings.autoActivateOnServerSwitch}
-                  onChange={(event) =>
-                    changeVoiceSettings({ autoActivateOnServerSwitch: event.target.checked })
-                  }
-                />
-                <span>切换服务器时自动激活麦克风</span>
-              </label>
-              <label className="us-check-row">
-                <input
-                  type="checkbox"
-                  checked={voiceSettings.autoReactivate}
-                  onChange={(event) => changeVoiceSettings({ autoReactivate: event.target.checked })}
-                />
-                <span>自动在之前服务器或通话中重新激活麦克风</span>
-              </label>
+              <Checkbox
+                className="us-check-row"
+                checked={voiceSettings.autoActivateOnServerSwitch}
+                onChange={(event) =>
+                  changeVoiceSettings({ autoActivateOnServerSwitch: event.target.checked })
+                }
+              >
+                切换服务器时自动激活麦克风
+              </Checkbox>
+              <Checkbox
+                className="us-check-row"
+                checked={voiceSettings.autoReactivate}
+                onChange={(event) => changeVoiceSettings({ autoReactivate: event.target.checked })}
+              >
+                自动在之前服务器或通话中重新激活麦克风
+              </Checkbox>
 
               <h3 className="us-voice-heading">扬声器 / 耳机</h3>
               <div className="us-field-row">
                 <label className="us-field-label" htmlFor="us-speaker-device">播放设备</label>
-                <select
+                <Select
                   id="us-speaker-device"
                   className="us-field-select"
+                  aria-label="播放设备"
                   value={voiceSettings.speakerDeviceId}
-                  onChange={(event) => changeVoiceSettings({ speakerDeviceId: event.target.value })}
+                  onChange={(value) => changeVoiceSettings({ speakerDeviceId: String(value) })}
                 >
-                  <option value="">系统默认设备</option>
+                  <Select.Option value="">系统默认设备</Select.Option>
                   {audioOutputs.map((device) => (
-                    <option key={device.deviceId || device.label} value={device.deviceId}>
+                    <Select.Option key={device.deviceId || device.label} value={device.deviceId}>
                       {device.label}
-                    </option>
+                    </Select.Option>
                   ))}
-                </select>
+                </Select>
               </div>
               {audioOutputs.length === 0 && <p className="us-desc">未检测到音频播放设备，将使用系统默认设备。</p>}
               <div className="us-field-row">
@@ -457,37 +521,36 @@ export default function UserSettingsPage({
                 <span className="us-range-value">{Math.round(outputGain * 100)}%</span>
               </div>
               <h3 className="us-voice-heading">说话头像浮窗</h3>
-              <label className="us-check-row">
-                <input
-                  type="checkbox"
-                  checked={voiceSettings.speakingOverlayEnabled}
-                  onChange={(event) =>
-                    changeVoiceSettings({ speakingOverlayEnabled: event.target.checked })
-                  }
-                />
-                <span>启用说话浮窗</span>
-              </label>
+              <Checkbox
+                className="us-check-row"
+                checked={voiceSettings.speakingOverlayEnabled}
+                onChange={(event) =>
+                  changeVoiceSettings({ speakingOverlayEnabled: event.target.checked })
+                }
+              >
+                启用说话浮窗
+              </Checkbox>
               <div className="us-field-row">
                 <label className="us-field-label" htmlFor="us-overlay-side">浮窗位置</label>
-                <select
+                <Select
                   id="us-overlay-side"
                   className="us-field-select"
+                  aria-label="浮窗位置"
                   value={voiceSettings.speakingOverlaySide}
-                  onChange={(event) =>
+                  onChange={(value) =>
                     changeVoiceSettings({
-                      speakingOverlaySide: event.target.value as VoiceSettings['speakingOverlaySide'],
+                      speakingOverlaySide: value as VoiceSettings['speakingOverlaySide'],
                     })
                   }
                 >
-                  <option value="left">左侧</option>
-                  <option value="right">右侧</option>
-                </select>
+                  <Select.Option value="left">左侧</Select.Option>
+                  <Select.Option value="right">右侧</Select.Option>
+                </Select>
               </div>
               <p className="us-desc">
                 提示：请以窗口化全屏模式运行游戏，该浮窗才能正常显示在游戏上方。
               </p>
-            </section>
-          )}
+          </section>
         </main>
       </div>
     </div>
