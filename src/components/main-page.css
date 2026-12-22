@@ -335,6 +335,28 @@ img.mp-channel-room-icon {
   background: #fdf3e2;
 }
 
+.mp-member-online {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 11px;
+  line-height: 16px;
+  color: #8a97a6;
+}
+
+.mp-member-online-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--mp-green);
+}
+
+.mp-member-online.is-offline .mp-member-online-dot {
+  background: #b9c2cd;
+}
+
 .mp-speaking-dot {
   flex: none;
   width: 7px;
@@ -472,8 +494,17 @@ img.mp-channel-room-icon {
   box-shadow: 0 0 0 3px rgba(240, 173, 31, 0.16);
 }
 
+.mp-dot.offline {
+  background: #b9c2cd;
+  box-shadow: 0 0 0 3px rgba(138, 151, 166, 0.14);
+}
+
 .mp-side-status .mp-dot.away {
   background: #f0ad1f;
+}
+
+.mp-side-status .mp-dot.offline {
+  background: #b9c2cd;
 }
 
 .mp-side-away.semi-button {

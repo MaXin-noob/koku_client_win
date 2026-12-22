@@ -1,7 +1,7 @@
 /** KUKO 后端（kuko_server）的认证接口。 */
 
 const API_BASE = (import.meta.env.VITE_KUKO_API_BASE as string | undefined) ?? 'https://kuko.xinmouren.cn';
-const REQUEST_TIMEOUT_MS = 15_000;
+const REQUEST_TIMEOUT_MS = 60_000;
 const UPLOAD_TIMEOUT_MS = 120_000;
 
 /** 任意请求收到 401 时广播，由 App 统一切回登录页。 */
@@ -106,6 +106,7 @@ export interface RoomMember {
   permissions?: string[];
   tag?: string;
   away?: boolean;
+  online?: boolean;
 }
 
 export interface RoomRole {
@@ -182,6 +183,11 @@ export class KukoApiError extends Error {
     this.code = code;
     this.status = status;
   }
+}
+
+/** 服务器冷启动或网络抖动导致的临时连接错误，可自动重试。 */
+export function isTransientConnectionError(error: unknown): boolean {
+  return error instanceof KukoApiError && (error.status === 0 || error.status >= 500);
 }
 
 const FRIENDLY: Record<string, string> = {

@@ -68,9 +68,10 @@ export default function UserCard({
             {isMe && <span className="user-card-me">我</span>}
           </div>
           <div className="user-card-badges">
-            <span className={`uc-badge ${member.away ? 'uc-away' : 'uc-online'}`}>
-              {member.away ? '离开' : '在线'}
+            <span className={`uc-badge ${member.online === false ? 'uc-offline' : 'uc-online'}`}>
+              {member.online === false ? '离线' : '在线'}
             </span>
+            {member.away && <span className="uc-badge uc-away">离开</span>}
             {tag && <span className="uc-badge uc-tag-badge">{tag}</span>}
           </div>
         </div>

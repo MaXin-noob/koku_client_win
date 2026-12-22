@@ -79,6 +79,22 @@
   background: rgba(0, 180, 42, 0.1);
 }
 
+.uc-online::before,
+.uc-offline::before {
+  content: '';
+  flex: none;
+  width: 5px;
+  height: 5px;
+  margin-right: 3px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.uc-offline {
+  color: #8a97a6;
+  background: rgba(138, 151, 166, 0.12);
+}
+
 .uc-away {
   color: #b26a00;
   background: rgba(255, 152, 0, 0.14);

@@ -21,6 +21,7 @@ import {
   friendlyError,
   getRtcToken,
   getServerSettings,
+  isTransientConnectionError,
   joinRoom,
   kickRoomMember,
   leaveRoom,
@@ -243,6 +244,13 @@ export default function MainPage({ user, sessionToken, onUserChange, onLogout }:
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
   const composerComposingRef = useRef(false);
   const announcementPopupShownRef = useRef(false);
+  const roomsLoadSeqRef = useRef(0);
+  const activeRoomIdRef = useRef<string | null>(activeRoomId);
+  const sessionTokenRef = useRef(sessionToken);
+  const roomMembersRef = useRef<RoomMember[]>(roomMembers);
+  activeRoomIdRef.current = activeRoomId;
+  sessionTokenRef.current = sessionToken;
+  roomMembersRef.current = roomMembers;
   const pttMode = voiceSettings.pttEnabled || voiceSettings.vadMode === 'ptt';
   const voiceGateMode: RtcVoiceGateMode = pttMode
     ? 'ptt'
@@ -544,19 +552,32 @@ export default function MainPage({ user, sessionToken, onUserChange, onLogout }:
   }, [voiceSettings.micDeviceId, voiceSettings.speakerDeviceId]);
 
   const loadRooms = async () => {
+    const seq = ++roomsLoadSeqRef.current;
     setRoomsLoading(true);
     setRoomsError(null);
-    try {
-      const data = await listRooms(sessionToken);
-      const items = data.items ?? [];
-      setRooms(items);
-      setRoomTotal(data.total ?? 0);
-    } catch (error) {
-      setRooms([]);
-      setRoomTotal(0);
-      setRoomsError(friendlyError(error));
-    } finally {
-      setRoomsLoading(false);
+    for (;;) {
+      try {
+        const data = await listRooms(sessionToken);
+        if (roomsLoadSeqRef.current !== seq) return;
+        const items = data.items ?? [];
+        setRooms(items);
+        setRoomTotal(data.total ?? 0);
+        setRoomsLoading(false);
+        return;
+      } catch (error) {
+        if (roomsLoadSeqRef.current !== seq) return;
+        if (isTransientConnectionError(error)) {
+          // 服务器冷启动或网络抖动：保持启动提示，每隔几秒自动重试，直到成功。
+          await new Promise<void>((resolve) => window.setTimeout(resolve, 3000));
+          if (roomsLoadSeqRef.current !== seq) return;
+          continue;
+        }
+        setRooms([]);
+        setRoomTotal(0);
+        setRoomsError(friendlyError(error));
+        setRoomsLoading(false);
+        return;
+      }
     }
   };
 
@@ -610,6 +631,20 @@ export default function MainPage({ user, sessionToken, onUserChange, onLogout }:
     let retryTimer: number | null = null;
     let retryDelay = 1000;
 
+    const refreshMembersForPresence = () => {
+      const roomId = activeRoomIdRef.current;
+      if (!roomId) return;
+      void listRoomMembers(sessionTokenRef.current, roomId)
+        .then((data) => {
+          if (!disposed && activeRoomIdRef.current === roomId) {
+            setRoomMembers(data.items ?? []);
+          }
+        })
+        .catch(() => {
+          // 刷新失败时保持原列表；下一次 online_update 或重新进入频道时会再刷新。
+        });
+    };
+
     const connect = () => {
       if (disposed) return;
       socket = new WebSocket(presenceWebSocketUrl(sessionToken));
@@ -622,12 +657,25 @@ export default function MainPage({ user, sessionToken, onUserChange, onLogout }:
             type?: string;
             userId?: number;
             away?: boolean;
+            online?: boolean;
             fromUserId?: number;
             fromUsername?: string;
             targetUserId?: number;
             message?: string;
           };
           if (
+            message.type === 'online_update' &&
+            typeof message.userId === 'number' &&
+            typeof message.online === 'boolean'
+          ) {
+            const { userId, online: nextOnline } = message;
+            const isKnownMember = roomMembersRef.current.some((member) => member.userId === userId);
+            setRoomMembers((prev) =>
+              prev.map((member) => (member.userId === userId ? { ...member, online: nextOnline } : member)),
+            );
+            // 新成员刚加入时列表里还没有他：主动拉一次成员列表，及时补上新成员和其在线状态。
+            if (!isKnownMember) refreshMembersForPresence();
+          } else if (
             message.type === 'away_update' &&
             typeof message.userId === 'number' &&
             typeof message.away === 'boolean'
@@ -738,6 +786,7 @@ export default function MainPage({ user, sessionToken, onUserChange, onLogout }:
 
   const activeRoom = rooms.find((room) => room.id === activeRoomId) ?? null;
   const myRoomPermissions = roomMembers.find((member) => member.userId === user.id)?.permissions ?? [];
+  const myOnline = roomMembers.find((member) => member.userId === user.id)?.online;
   const canOpenRoomPermissions = user.isAdmin === true;
   const canShowMemberActions =
     myRoomPermissions.includes('role.manage') ||
@@ -1103,6 +1152,22 @@ export default function MainPage({ user, sessionToken, onUserChange, onLogout }:
     });
   };
 
+  if (roomsLoading && rooms.length === 0) {
+    return (
+      <div className="login-shell app-boot-screen" role="status" aria-live="polite">
+        <div className="login-panel app-boot-card">
+          <div className="app-boot-brand">
+            <img className="app-boot-logo" src="/icons/kuko-icon.png" alt="" aria-hidden="true" />
+            <span className="app-boot-name">KUKO</span>
+          </div>
+          <div className="app-boot-spinner" aria-hidden="true" />
+          <p className="app-boot-title">服务器正在启动中，请稍候…</p>
+          <p className="app-boot-subtitle">正在连接服务器，请稍后</p>
+        </div>
+      </div>
+    );
+  }
+
   const composerCharCount = Array.from(composerText).length;
   const displayName = user.username?.trim() || user.email?.trim() || 'KUKO 用户';
   const avatarInitial = Array.from(displayName)[0]?.toUpperCase() ?? '?';
@@ -1145,7 +1210,7 @@ export default function MainPage({ user, sessionToken, onUserChange, onLogout }:
             {roomsLoading ? (
               <div className="mp-channel-state">
                 <Spin size="small" />
-                <span>正在加载频道...</span>
+                <span>服务器正在启动中，请稍候…</span>
               </div>
             ) : roomsError ? (
               <div className="mp-channel-state">
@@ -1257,6 +1322,14 @@ export default function MainPage({ user, sessionToken, onUserChange, onLogout }:
                                       </Avatar>
                                       <span className="mp-member-name">
                                         {member.username}
+                                      </span>
+                                      <span
+                                        className={`mp-member-online${member.online === false ? ' is-offline' : ''}`}
+                                        title={member.online === false ? '离线' : '在线'}
+                                        aria-label={member.online === false ? '离线' : '在线'}
+                                      >
+                                        <i className="mp-member-online-dot" aria-hidden="true" />
+                                        {member.online === false ? '离线' : null}
                                       </span>
                                       {(member.userId === user.id ? away : Boolean(member.away)) && (
                                         <span className="mp-member-away" title="暂离中">
@@ -1427,8 +1500,8 @@ export default function MainPage({ user, sessionToken, onUserChange, onLogout }:
             <div className="mp-side-user">
               <div className="mp-side-username">{displayName}</div>
               <div className="mp-side-status">
-                <i className={`mp-dot${away ? ' away' : ''}`} aria-hidden="true" />
-                {away ? '离开中' : '在线'}
+                <i className={`mp-dot${myOnline === false ? ' offline' : away ? ' away' : ''}`} aria-hidden="true" />
+                {myOnline === false ? '离线' : away ? '离开中' : '在线'}
               </div>
             </div>
             <div className="mp-side-actions">
