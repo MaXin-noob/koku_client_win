@@ -6,6 +6,7 @@ export interface VoiceSettings {
   speakerDeviceId: string;
   pttEnabled: boolean;
   vadMode: VadMode;
+  aiNoiseSuppressionEnabled: boolean;
   autoActivateOnServerSwitch: boolean;
   autoReactivate: boolean;
   speakingOverlayEnabled: boolean;
@@ -52,6 +53,7 @@ const DEFAULT_VOICE_SETTINGS: VoiceSettings = {
   speakerDeviceId: '',
   pttEnabled: false,
   vadMode: 'auto',
+  aiNoiseSuppressionEnabled: true,
   autoActivateOnServerSwitch: true,
   autoReactivate: true,
   speakingOverlayEnabled: true,
@@ -67,6 +69,7 @@ function normalizeVoiceSettings(raw: unknown): VoiceSettings {
     speakerDeviceId: typeof value.speakerDeviceId === 'string' ? value.speakerDeviceId : '',
     pttEnabled: value.pttEnabled === true,
     vadMode,
+    aiNoiseSuppressionEnabled: value.aiNoiseSuppressionEnabled !== false,
     autoActivateOnServerSwitch: value.autoActivateOnServerSwitch !== false,
     autoReactivate: value.autoReactivate !== false,
     speakingOverlayEnabled: value.speakingOverlayEnabled !== false,
