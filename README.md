@@ -78,12 +78,12 @@ KUKO Windows 客户端是 KUKO 语音群聊服务的 Windows 桌面端。它使�
 
 ### 💬 频道与文字聊天
 
-- 频道列表来自真实接口 `GET /api/rooms`：显示全部频道总数、频道图标、频道名与在线人数；展开频道可查看成员列表。
+- 频道列表来自真实接口 `GET /api/rooms`：显示全部频道总数、频道图标、频道名；展开频道可查看成员列表。
 - 双击频道即可加入（`POST /api/rooms/{roomId}/join`），随后加载频道成员与聊天消息。
 - 文字聊天通过 `listRoomMessages` 按页加载（默认每页 30 条）；滚动到消息列表顶部（`scrollTop <= 5`）时，用 `before` 参数自动加载更早一页并保持当前滚动位置。
 - 输入框支持 Enter 发送、Shift+Enter 换行；发送调用 `sendRoomMessage`，成功后将返回的消息追加到列表、清空输入并滚到底部；空内容不会发送。
-- 在线人数与成员状态通过 WebSocket presence（`presenceWebSocketUrl`）实时同步；界面显示当前频道在线人数和成员头像。
-- 频道信息栏显示频道图标、名称、Markdown 介绍、频道 ID、在线人数、实时网络质量与语音服务状态。
+- 成员离开状态与戳一戳通知通过 WebSocket presence（`presenceWebSocketUrl`）实时同步；展开频道可查看成员列表和头像。
+- 频道信息栏显示频道图标、名称、Markdown 介绍、频道 ID、实时网络质量与语音服务状态。
 
 ### 🎙 语音聊天
 
@@ -95,17 +95,18 @@ KUKO Windows 客户端是 KUKO 语音群聊服务的 Windows 桌面端。它使�
 
 ### ⚙️ 服务器与频道管理
 
-- 管理员登录后，左侧顶部的「服务器设置」按钮进入管理后台（`src/components/AdminPage.tsx`，仅 `user.isAdmin === true` 可见）。
-- 管理后台含「频道管理」「用户权限」「服务器设置」三个 tab：
+- 管理员登录后，点击左下角用户菜单中的「服务器设置」进入管理后台（`src/components/AdminPage.tsx`，仅 `user.isAdmin === true` 可见）。
+- 管理后台含「频道管理」「用户权限」「服务器设置」「存储设置」四个 tab：
   - 频道管理：新建频道、修改频道名称、设置频道图标（emoji / 图片 URL / 上传图标）、删除频道、上移/下移调整频道顺序；
   - 用户权限：把其他用户设为或取消管理员；
   - 服务器设置：修改服务器名称与服务器公告（200 字，支持 Markdown）。
+  - 存储设置：查看云存储文件占用，清理 60 天前的旧文件。
 - 服务器公告在左侧服务器连接卡显示，频道介绍在右侧频道信息栏显示，二者均为 Markdown。
 
 ### 🎛 用户设置
 
 - 主页面左下角的「设置」按钮打开用户设置（`src/components/UserSettingsPage.tsx`）：头像上传/删除（JPEG/PNG/GIF/WebP，≤5 MiB）、用户名（3–32 位）、邮箱（只读，不可修改）、修改密码、语音设置。
-- 个人头像、用户名、密码分别通过 `POST /api/me/avatar`、`PATCH /api/me`、`POST /api/me/password` 提交。
+- 个人头像、用户名分别通过 `POST /api/me/avatar`、`PATCH /api/me` 提交；密码通过 CloudBase 认证修改，不走后端 `/api/me/password`。
 
 ## 🚀 快速开始
 

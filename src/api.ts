@@ -1,6 +1,11 @@
 /** KUKO 后端（kuko_server）的认证接口。 */
 
 const API_BASE = (import.meta.env.VITE_KUKO_API_BASE as string | undefined) ?? 'https://kuko.xinmouren.cn';
+const REQUEST_TIMEOUT_MS = 15_000;
+const UPLOAD_TIMEOUT_MS = 120_000;
+
+/** 任意请求收到 401 时广播，由 App 统一切回登录页。 */
+export const UNAUTHORIZED_EVENT = 'kuko:unauthorized';
 
 export interface KukoUser {
   id: number;
@@ -164,6 +169,13 @@ const FRIENDLY: Record<string, string> = {
   OAUTH_EXCHANGE_FAILED: '第三方登录失败，请稍后再试',
   CLOUDBASE_AUTH_FAILED: 'CloudBase 身份认证失败，请重试',
   CLOUDBASE_NOT_CONFIGURED: 'CloudBase 登录服务未配置',
+  VAPTCHA_INVALID: '人机验证未通过，请重试',
+  VAPTCHA_EXPIRED: '人机验证已过期，请重新验证',
+  VAPTCHA_REPLAYED: '人机验证已使用，请重新验证',
+  VAPTCHA_NOT_CONFIGURED: '人机验证未配置，暂时无法继续',
+  VAPTCHA_TICKET_REQUIRED: '请先完成人机验证',
+  VAPTCHA_TICKET_INVALID: '人机验证已失效，请重新验证',
+  VAPTCHA_TICKET_EXPIRED: '人机验证已过期，请重新验证',
   INVALID_CURRENT_PASSWORD: '当前密码不正确',
   AVATAR_TOO_LARGE: '头像文件不能超过 5 MiB',
   INVALID_AVATAR_TYPE: '仅支持 JPEG、PNG、GIF、WebP 图片',
@@ -184,20 +196,39 @@ const FRIENDLY: Record<string, string> = {
   NETWORK_ERROR: '无法连接服务器，请检查网络后重试',
 };
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+function hasAuthorizationHeader(init?: RequestInit): boolean {
+  const headers = init?.headers;
+  if (!headers) return false;
+  if (headers instanceof Headers) return headers.has('Authorization');
+  if (Array.isArray(headers)) {
+    return headers.some(([key]) => key.toLowerCase() === 'authorization');
+  }
+  return Object.keys(headers).some((key) => key.toLowerCase() === 'authorization');
+}
+
+async function request<T>(path: string, init?: RequestInit, timeoutMs = REQUEST_TIMEOUT_MS): Promise<T> {
   let response: Response;
+  let data: unknown = null;
   try {
-    response = await fetch(`${API_BASE}${path}`, init);
-  } catch {
+    response = await fetch(`${API_BASE}${path}`, {
+      ...init,
+      signal: init?.signal ?? AbortSignal.timeout(timeoutMs),
+    });
+    const text = await response.text();
+    try {
+      data = text ? JSON.parse(text) : null;
+    } catch {
+      // 服务端返回非 JSON 时走通用错误提示
+    }
+  } catch (error) {
+    if (error instanceof DOMException && (error.name === 'TimeoutError' || error.name === 'AbortError')) {
+      throw new KukoApiError('NETWORK_ERROR', '请求超时，请检查网络后重试', 0);
+    }
     throw new KukoApiError('NETWORK_ERROR', FRIENDLY.NETWORK_ERROR, 0);
   }
 
-  let data: unknown = null;
-  const text = await response.text();
-  try {
-    data = text ? JSON.parse(text) : null;
-  } catch {
-    // 服务端返回非 JSON 时走通用错误提示
+  if (response.status === 401 && hasAuthorizationHeader(init)) {
+    window.dispatchEvent(new CustomEvent(UNAUTHORIZED_EVENT));
   }
 
   if (!response.ok) {
@@ -207,12 +238,49 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return data as T;
 }
 
-export function cloudbaseLogin(accessToken: string, rememberMe = false): Promise<LoginResponse> {
+export function cloudbaseLogin(
+  accessToken: string,
+  rememberMe = false,
+  vaptchaTicket: string,
+): Promise<LoginResponse> {
   return request<LoginResponse>('/api/auth/cloudbase', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ accessToken, rememberMe }),
+    body: JSON.stringify({ accessToken, rememberMe, vaptchaTicket }),
   });
+}
+
+export interface VaptchaVerifyResponse {
+  ticket: string;
+  expiresIn: number;
+}
+
+/** 公开接口：用 VAPTCHA V4 验证结果换取一次性票据。 */
+export function verifyVaptcha(
+  email: string,
+  vid: string,
+  token: string,
+  knock: string,
+  dfu: string,
+  ip: string,
+): Promise<VaptchaVerifyResponse> {
+  return request<VaptchaVerifyResponse>('/api/auth/vaptcha/verify', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email, vid, token, knock, dfu, ip }),
+  });
+}
+
+/** 兑换登录会话时，哪些错误表示票据需要重新进行人机验证。 */
+export function isVaptchaTicketError(error: unknown): boolean {
+  if (!(error instanceof KukoApiError)) return false;
+  return (
+    error.code === 'VAPTCHA_TICKET_REQUIRED' ||
+    error.code === 'VAPTCHA_TICKET_INVALID' ||
+    error.code === 'VAPTCHA_TICKET_EXPIRED' ||
+    error.code === 'VAPTCHA_REPLAYED' ||
+    error.code === 'VAPTCHA_EXPIRED'
+  );
 }
 
 export function autoLogin(rememberToken: string): Promise<LoginResponse> {
@@ -220,6 +288,14 @@ export function autoLogin(rememberToken: string): Promise<LoginResponse> {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ rememberToken }),
+  });
+}
+
+export function logout(sessionToken: string, rememberToken?: string): Promise<void> {
+  return request<void>('/api/auth/logout', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${sessionToken}` },
+    body: JSON.stringify(rememberToken ? { rememberToken } : {}),
   });
 }
 
@@ -251,18 +327,6 @@ export function setAway(sessionToken: string, away: boolean): Promise<{ away: bo
   });
 }
 
-export function changePassword(
-  sessionToken: string,
-  currentPassword: string,
-  newPassword: string,
-): Promise<void> {
-  return request<void>('/api/me/password', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${sessionToken}` },
-    body: JSON.stringify({ currentPassword, newPassword }),
-  });
-}
-
 export function uploadAvatar(sessionToken: string, file: File): Promise<{ user: KukoUser; avatarUrl: string }> {
   const form = new FormData();
   form.append('file', file);
@@ -270,7 +334,7 @@ export function uploadAvatar(sessionToken: string, file: File): Promise<{ user: 
     method: 'POST',
     headers: { Authorization: `Bearer ${sessionToken}` },
     body: form,
-  });
+  }, UPLOAD_TIMEOUT_MS);
 }
 
 export function deleteAvatar(sessionToken: string): Promise<{ user: KukoUser }> {
@@ -372,6 +436,7 @@ export function uploadChatAttachment(
       headers: { Authorization: `Bearer ${sessionToken}` },
       body: form,
     },
+    UPLOAD_TIMEOUT_MS,
   );
 }
 
@@ -489,6 +554,7 @@ export function uploadChannelIcon(
       headers: { Authorization: `Bearer ${sessionToken}` },
       body: form,
     },
+    UPLOAD_TIMEOUT_MS,
   );
 }
 

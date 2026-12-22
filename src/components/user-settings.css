@@ -331,3 +331,54 @@
     text-align: center;
   }
 }
+
+.us-version-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.us-version-info {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.us-version-label {
+  color: #374151;
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.us-version-value {
+  color: #8b95a5;
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.us-settings-check-update.semi-button {
+  width: auto;
+  color: var(--mp-green-deep);
+  font-size: 13px;
+}
+
+/* 设置页输入框圆角（仅作用于设置页） */
+.us-settings-page .semi-input-wrapper {
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.us-settings-page .semi-input-wrapper .semi-input {
+  border-radius: 8px;
+}
+
+.us-settings-page .semi-input-wrapper:hover,
+.us-settings-page .semi-input-wrapper.semi-input-wrapper-focus,
+.us-settings-page .semi-input-wrapper:focus-within {
+  border-radius: 8px;
+}
+
+.us-settings-page .semi-input-wrapper .semi-input:focus {
+  border-radius: 8px;
+}

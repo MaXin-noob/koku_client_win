@@ -1764,8 +1764,8 @@ body {
 .account-lobby-sidebar .login-account-links { flex-wrap: wrap; }
 .account-lobby-connect > .login-hint { margin: 0; }
 
-/* ===== 人机验证（发送验证码前弹出） ===== */
-.hv-overlay {
+/* ===== 人机验证（VAPTCHA，登录/注册前弹出） ===== */
+.vaptcha-overlay {
   position: fixed;
   inset: 0;
   z-index: 2000;
@@ -1775,18 +1775,18 @@ body {
   background: rgba(15, 23, 42, 0.38);
   backdrop-filter: blur(2px);
 }
-.hv-modal {
+.vaptcha-modal {
   position: relative;
   box-sizing: border-box;
-  width: 400px;
+  width: 420px;
   max-width: calc(100vw - 32px);
   padding: 26px 28px 20px;
   border-radius: 16px;
   background: #fff;
   box-shadow: 0 18px 60px rgba(20, 35, 60, 0.22);
 }
-.hv-close,
-.hv-close.semi-button {
+.vaptcha-close,
+.vaptcha-close.semi-button {
   position: absolute;
   top: 10px;
   right: 14px;
@@ -1802,66 +1802,37 @@ body {
   line-height: 1;
   cursor: pointer;
 }
-.hv-close:hover, .hv-close.semi-button:hover { background: #f2f4f7; color: #3b4450; }
-.hv-title { margin: 0; font-size: 18px; font-weight: 600; color: #1b2531; }
-.hv-desc { margin: 6px 0 0; font-size: 13px; color: #7c8794; }
-.hv-track {
-  position: relative;
-  height: 48px;
-  margin-top: 18px;
-  border: 1px solid #d6e2d8;
+.vaptcha-close:hover, .vaptcha-close.semi-button:hover { background: #f2f4f7; color: #3b4450; }
+.vaptcha-title { margin: 0; font-size: 18px; font-weight: 600; color: #1b2531; }
+.vaptcha-desc { margin: 6px 0 0; font-size: 13px; color: #7c8794; word-break: break-all; }
+.vaptcha-container {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 160px;
+  margin-top: 16px;
+  border: 1px solid #e3e9ef;
   border-radius: 12px;
-  background: #f3f7f3;
+  background: #f7f9fb;
   overflow: hidden;
-  touch-action: none;
-  user-select: none;
 }
-.hv-track.success { border-color: var(--login-accent); background: #e9f7ec; }
-.hv-track.error { border-color: #e6a5aa; animation: hv-shake 0.3s; }
-.hv-track-fill {
-  position: absolute;
-  left: 0;
-  top: 0;
-  bottom: 0;
-  background: linear-gradient(90deg, #dff3e2, #c9eccd);
-  transition: width 0.15s ease;
+.vaptcha-status {
+  min-height: 18px;
+  margin-top: 10px;
+  color: #7c8794;
+  font-size: 12px;
+  text-align: center;
 }
-.hv-track-text {
-  position: absolute;
-  inset: 0;
+.vaptcha-status.error { color: #d54941; }
+.vaptcha-status.success { color: var(--login-accent, #00b42a); }
+.vaptcha-actions {
   display: flex;
-  align-items: center;
-  justify-content: center;
-  color: #68756b;
-  font-size: 13px;
-  pointer-events: none;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 8px;
 }
-.hv-thumb {
-  position: absolute;
-  left: 0;
-  top: 0;
-  box-sizing: border-box;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 48px;
-  height: 48px;
-  border: 1px solid #cbd8cd;
-  border-radius: 12px;
-  background: #fff;
-  color: var(--login-accent, #00b42a);
-  font-size: 20px;
-  cursor: grab;
-  touch-action: none;
-  box-shadow: 0 2px 8px rgba(20, 60, 30, 0.12);
-}
-.hv-thumb:active { cursor: grabbing; }
-.hv-thumb:focus-visible { outline: 2px solid var(--login-accent); outline-offset: 2px; }
-.hv-status { min-height: 18px; margin-top: 10px; font-size: 12px; color: #7c8794; text-align: center; }
-.hv-track.success ~ .hv-status { color: var(--login-accent); }
-.hv-actions { display: flex; justify-content: flex-end; margin-top: 8px; }
-.hv-cancel,
-.hv-cancel.semi-button {
+.vaptcha-cancel,
+.vaptcha-cancel.semi-button {
   height: 32px;
   padding: 0 14px;
   border: 1px solid #d7dde5;
@@ -1872,11 +1843,13 @@ body {
   font-weight: 400;
   cursor: pointer;
 }
-.hv-cancel:hover, .hv-cancel.semi-button:hover { background: #f5f7fa; }
-@keyframes hv-shake {
-  0%, 100% { transform: translateX(0); }
-  25% { transform: translateX(-5px); }
-  75% { transform: translateX(5px); }
+.vaptcha-cancel:hover, .vaptcha-cancel.semi-button:hover { background: #f5f7fa; }
+.vaptcha-start.semi-button {
+  height: 32px;
+  padding: 0 16px;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 400;
 }
 
 .login-oauth-status {
@@ -1907,4 +1880,92 @@ body {
   color: transparent;
   background: transparent;
   caret-color: transparent;
+}
+
+/* ====== 自动登录启动页 ====== */
+.app-boot-screen {
+  min-height: 100vh;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background:
+    radial-gradient(circle at 50% 35%, var(--brand-soft) 0, var(--bg-app) 55%, #fff 100%);
+}
+
+.app-boot-screen .login-panel.app-boot-card {
+  flex: 0 0 auto;
+  min-height: 0;
+  width: min(360px, calc(100vw - 48px));
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  padding: 36px 32px 32px;
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  background: #fff;
+  box-shadow:
+    0 18px 50px rgba(69, 38, 201, 0.12),
+    0 2px 8px rgba(21, 23, 28, 0.05);
+}
+
+.app-boot-brand {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
+.app-boot-logo {
+  width: 64px;
+  height: 64px;
+  border-radius: 18px;
+  box-shadow: 0 8px 22px rgba(69, 38, 201, 0.18);
+}
+
+.app-boot-name {
+  color: var(--text-1);
+  font-size: 22px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+}
+
+.app-boot-spinner {
+  width: 26px;
+  height: 26px;
+  margin-top: 4px;
+  border: 3px solid #e4dcfc;
+  border-top-color: var(--brand);
+  border-radius: 50%;
+  animation: app-boot-spin 0.8s linear infinite;
+}
+
+@keyframes app-boot-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.app-boot-title {
+  margin: 0;
+  color: var(--text-1);
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.app-boot-subtitle {
+  margin: 0;
+  color: var(--text-3);
+  font-size: 12.5px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }

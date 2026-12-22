@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState, type ChangeEvent } from 'react';
 import { Avatar, Button, Checkbox, Input, Select, Toast } from '@douyinfe/semi-ui';
+import { getVersion } from '@tauri-apps/api/app';
 import type { KukoUser } from '../api';
 import { deleteAvatar, friendlyError, updateMe, uploadAvatar } from '../api';
 import { changeCloudBasePassword } from '../cloudbaseAuth';
+import { checkForUpdatesManually } from '../updater';
 import {
   enumerateAudioDevices,
   readVoiceSettings,
@@ -11,19 +13,21 @@ import {
   type VoiceSettings,
 } from '../voiceSettings';
 import { POKE_TEXT_MAX, readPokeText, savePokeText } from '../pokeSettings';
+import { APP_VERSION } from '../appVersion';
 import './user-settings.css';
 
 const USERNAME_RE = /^[A-Za-z0-9_.-]{3,32}$/;
 const MAX_AVATAR_BYTES = 5 * 1024 * 1024;
 const AVATAR_TYPES = ['image/jpeg', 'image/png', 'image/gif', 'image/webp'];
 
-export type UserSettingsSection = 'profile' | 'security' | 'interaction' | 'voice';
+export type UserSettingsSection = 'profile' | 'security' | 'interaction' | 'voice' | 'version';
 
 const SETTINGS_SECTIONS: Array<{ key: UserSettingsSection; label: string }> = [
   { key: 'profile', label: '个人资料' },
   { key: 'security', label: '账号安全' },
   { key: 'interaction', label: '互动' },
   { key: 'voice', label: '语音设置' },
+  { key: 'version', label: '版本设置' },
 ];
 
 const SECTION_ANCHOR_PREFIX = 'us-cat-';
@@ -77,6 +81,9 @@ export default function UserSettingsPage({
   const contentRef = useRef<HTMLElement | null>(null);
   const scrollLockRef = useRef(0);
   const scrollLockTimerRef = useRef<number | null>(null);
+  const [appVersion, setAppVersion] = useState('');
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const checkUpdatesInFlightRef = useRef(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -95,6 +102,28 @@ export default function UserSettingsPage({
     return () => {
       cancelled = true;
       media?.removeEventListener?.('devicechange', loadDevices);
+    };
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    const isTauriRuntime = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
+    if (!isTauriRuntime) {
+      setAppVersion(APP_VERSION);
+      return () => {
+        cancelled = true;
+      };
+    }
+    void getVersion()
+      .then((version) => {
+        if (!cancelled) setAppVersion(version);
+      })
+      .catch((error) => {
+        console.error('读取应用版本失败：', error);
+        if (!cancelled) setAppVersion(APP_VERSION);
+      });
+    return () => {
+      cancelled = true;
     };
   }, []);
 
@@ -242,6 +271,18 @@ export default function UserSettingsPage({
       scrollLockTimerRef.current = null;
     }, 800);
     scrollToSection(section);
+  };
+
+  const handleCheckUpdates = async () => {
+    if (checkUpdatesInFlightRef.current) return;
+    checkUpdatesInFlightRef.current = true;
+    setCheckingUpdate(true);
+    try {
+      await checkForUpdatesManually();
+    } finally {
+      checkUpdatesInFlightRef.current = false;
+      setCheckingUpdate(false);
+    }
   };
 
   useEffect(() => {
@@ -550,6 +591,27 @@ export default function UserSettingsPage({
               <p className="us-desc">
                 提示：请以窗口化全屏模式运行游戏，该浮窗才能正常显示在游戏上方。
               </p>
+          </section>
+
+          <section id="us-cat-version" className="us-settings-panel" aria-label="版本设置">
+            <h2 className="us-settings-panel-title">版本设置</h2>
+            <div className="us-version-row">
+              <div className="us-version-info">
+                <span className="us-version-label">当前版本</span>
+                <span className="us-version-value">{appVersion ? `v${appVersion}` : '—'}</span>
+              </div>
+              <Button
+                className="us-settings-check-update"
+                htmlType="button"
+                theme="borderless"
+                type="tertiary"
+                loading={checkingUpdate}
+                disabled={checkingUpdate}
+                onClick={() => void handleCheckUpdates()}
+              >
+                检查更新
+              </Button>
+            </div>
           </section>
         </main>
       </div>

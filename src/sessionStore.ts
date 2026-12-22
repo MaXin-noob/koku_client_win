@@ -62,6 +62,13 @@ export function clearRememberToken(): void {
   localStorage.removeItem(REMEMBER_KEY);
 }
 
+/** 退出登录 / 登录失效：清掉当前会话与「保持登录」长期令牌。 */
+export function clearSession(): void {
+  sessionStorage.removeItem(SESSION_KEY);
+  localStorage.removeItem(SESSION_KEY);
+  clearRememberToken();
+}
+
 /** 清掉旧版「记住密码」留下的明文账号密码，以及旧版 localStorage 的 session。 */
 export function clearLegacyStorage(): void {
   localStorage.removeItem(LEGACY_REMEMBER_KEY);
