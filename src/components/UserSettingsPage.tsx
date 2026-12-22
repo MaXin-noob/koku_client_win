@@ -527,6 +527,16 @@ export default function UserSettingsPage({
               >
                 自动在之前服务器或通话中重新激活麦克风
               </Checkbox>
+              <Checkbox
+                className="us-check-row"
+                checked={voiceSettings.aiNoiseSuppressionEnabled}
+                onChange={(event) =>
+                  changeVoiceSettings({ aiNoiseSuppressionEnabled: event.target.checked })
+                }
+                extra="使用火山引擎 RTC AI 降噪插件（自动模式）；不支持时回退浏览器内置降噪"
+              >
+                启用 AI 降噪
+              </Checkbox>
 
               <h3 className="us-voice-heading">扬声器 / 耳机</h3>
               <div className="us-field-row">

@@ -1,4 +1,5 @@
 import VERTC, { MediaType, NetworkQuality, StreamIndex, type IRTCEngine } from '@volcengine/rtc';
+import RTCAIAnsExtension, { AnsMode, EventTypes as AIAnsEventTypes } from '@volcengine/rtc/extension-ainr';
 
 export type RtcVoiceGateMode = 'normal' | 'vad' | 'ptt';
 
@@ -39,6 +40,8 @@ export interface RtcVoiceJoinOptions {
   speakerDeviceId?: string;
   /** 有效麦克风门控模式：normal=micOn 直接生效；vad=本地语音活动检测；ptt=按住说话 */
   gateMode?: RtcVoiceGateMode;
+  /** 是否启用火山引擎 AI 降噪插件（默认 true，不支持时回退浏览器内置降噪） */
+  aiNoiseSuppressionEnabled?: boolean;
   onVadSpeakingChange?: (speaking: boolean) => void;
   /** “谁在说话”统一检测回调：返回当前正在说话的 RTC userId 数组（本地+远端） */
   onSpeakingUsersChange?: (userIds: string[]) => void;
@@ -77,6 +80,9 @@ export class RtcVoiceSession {
   private readonly userVolumes = new Map<string, number>();
   private micPublished = false;
   private audioCaptureStarted = false;
+  private aiNoiseSuppressionEnabled = true;
+  private aiAnsExtension: RTCAIAnsExtension | null = null;
+  private audioCaptureConfigApplied = false;
   private gateMode: RtcVoiceGateMode = 'normal';
   private vadActive = false;
   private vadTimer: number | null = null;
@@ -102,6 +108,84 @@ export class RtcVoiceSession {
 
   private notifyError(error: unknown): void {
     this.onError?.(rtcErrorMessage(error));
+  }
+
+  /**
+   * 注册火山引擎 AI 降噪插件。任何失败都只 console.warn，
+   * 并回退到浏览器内置 noiseSuppression，不阻断通话。
+   */
+  private async setupAiNoiseSuppression(engine: IRTCEngine): Promise<void> {
+    try {
+      const ext = new RTCAIAnsExtension();
+      let supported = false;
+      try {
+        supported = await ext.isSupported();
+      } catch (error) {
+        console.warn('[RtcVoice] AI 降噪插件支持检测失败：', error);
+      }
+      if (!supported) {
+        console.warn('[RtcVoice] 当前环境不支持 AI 降噪插件，回退浏览器内置降噪');
+        return;
+      }
+      if (this.engine !== engine) return;
+      try {
+        await engine.registerExtension(ext);
+      } catch (error) {
+        console.warn('[RtcVoice] 注册 AI 降噪插件失败，回退浏览器内置降噪：', error);
+        return;
+      }
+      if (this.engine !== engine) return;
+      ext.on(AIAnsEventTypes.onUnsupported, (data) => {
+        console.warn('[RtcVoice] AI 降噪插件不支持：', data?.message ?? '');
+      });
+      ext.on(AIAnsEventTypes.onOverload, (data) => {
+        console.warn('[RtcVoice] AI 降噪插件负载过高：', data?.elapsedTime ?? 0);
+      });
+      ext.on(AIAnsEventTypes.onError, (data) => {
+        console.warn('[RtcVoice] AI 降噪插件运行出错：', data?.message ?? '');
+        void ext.resume().catch((error) => console.warn('[RtcVoice] AI 降噪插件恢复失败：', error));
+      });
+      this.aiAnsExtension = ext;
+      await this.applyAiNoiseSuppression();
+    } catch (error) {
+      console.warn('[RtcVoice] AI 降噪插件初始化失败，回退浏览器内置降噪：', error);
+    }
+  }
+
+  private async applyAiNoiseSuppression(): Promise<void> {
+    const ext = this.aiAnsExtension;
+    if (!ext) return;
+    try {
+      if (this.aiNoiseSuppressionEnabled) {
+        await ext.setAnsMode(AnsMode.AUTO);
+        ext.enable();
+      } else {
+        ext.disable();
+      }
+    } catch (error) {
+      console.warn('[RtcVoice] 切换 AI 降噪状态失败：', error);
+    }
+  }
+
+  /** 设置页「启用 AI 降噪」开关变更：有通话时立即生效；无通话时记住，下次 join 使用。 */
+  setAiNoiseSuppression(enabled: boolean): void {
+    if (this.aiNoiseSuppressionEnabled === enabled) return;
+    this.aiNoiseSuppressionEnabled = enabled;
+    void this.applyAiNoiseSuppression();
+  }
+
+  private async applyAudioCaptureConfig(engine: IRTCEngine): Promise<void> {
+    if (this.audioCaptureConfigApplied) return;
+    try {
+      await engine.setAudioCaptureConfig({
+        noiseSuppression: true,
+        echoCancellation: true,
+        autoGainControl: true,
+      });
+      this.audioCaptureConfigApplied = true;
+    } catch (error) {
+      console.warn('[RtcVoice] 设置浏览器内置降噪失败：', error);
+    }
   }
 
   private resetStats(): void {
@@ -353,7 +437,11 @@ export class RtcVoiceSession {
   async join(options: RtcVoiceJoinOptions): Promise<void> {
     this.options = options;
     this.gateMode = options.gateMode ?? 'normal';
+    if (options.aiNoiseSuppressionEnabled !== undefined) {
+      this.aiNoiseSuppressionEnabled = options.aiNoiseSuppressionEnabled;
+    }
     this.audioCaptureStarted = false;
+    this.audioCaptureConfigApplied = false;
     this.micPublished = false;
     this.pttHeld = false;
     this.vadActive = false;
@@ -362,6 +450,7 @@ export class RtcVoiceSession {
     const engine = VERTC.createEngine(options.appId);
     this.engine = engine;
     this.resetStats();
+    await this.setupAiNoiseSuppression(engine);
 
     engine.on(VERTC.events.onUserJoined, (event) => {
       this.remoteUserIds.add(event.userInfo.userId);
@@ -432,6 +521,7 @@ export class RtcVoiceSession {
           this.notifyError(error);
         }
       }
+      await this.applyAudioCaptureConfig(engine);
       await this.syncMicState();
       this.applyCaptureVolume();
       this.applyPlaybackVolume();
@@ -521,6 +611,9 @@ export class RtcVoiceSession {
 
   async leave(): Promise<void> {
     const engine = this.engine;
+    const aiAnsExtension = this.aiAnsExtension;
+    this.aiAnsExtension = null;
+    this.audioCaptureConfigApplied = false;
     this.clearVadTimer();
     if (this.vadActive) {
       this.vadActive = false;
@@ -535,6 +628,13 @@ export class RtcVoiceSession {
     this.remoteUserIds.clear();
     this.micPublished = false;
     this.resetStats();
+    if (aiAnsExtension) {
+      try {
+        aiAnsExtension.disable();
+      } catch {
+        // 插件已释放时忽略
+      }
+    }
     if (!engine) return;
     try {
       await engine.stopAudioCapture();

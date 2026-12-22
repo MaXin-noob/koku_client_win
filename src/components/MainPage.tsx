@@ -414,6 +414,7 @@ export default function MainPage({ user, sessionToken, onUserChange, onLogout }:
           micDeviceId: voiceSettings.micDeviceId,
           speakerDeviceId: voiceSettings.speakerDeviceId,
           gateMode: voiceGateMode,
+          aiNoiseSuppressionEnabled: voiceSettings.aiNoiseSuppressionEnabled,
           onVadSpeakingChange: setVadSpeaking,
           onSpeakingUsersChange: (ids) => setSpeakingUserIds(new Set(ids)),
         });
@@ -459,6 +460,10 @@ export default function MainPage({ user, sessionToken, onUserChange, onLogout }:
   useEffect(() => {
     voiceSessionRef.current?.setGateMode(voiceGateMode);
   }, [voiceGateMode]);
+
+  useEffect(() => {
+    voiceSessionRef.current?.setAiNoiseSuppression(voiceSettings.aiNoiseSuppressionEnabled);
+  }, [voiceSettings.aiNoiseSuppressionEnabled]);
 
   useEffect(() => {
     voiceSessionRef.current?.setPttHeld(pttHeld);
