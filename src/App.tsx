@@ -1,7 +1,14 @@
 import { Component, useEffect, useRef, useState, type ErrorInfo, type ReactNode } from 'react';
 import LoginPage from './components/LoginPage';
 import MainPage from './components/MainPage';
-import { autoLogin, KukoApiError, UNAUTHORIZED_EVENT, type KukoUser, type LoginResponse } from './api';
+import {
+  autoLogin,
+  isTransientConnectionError,
+  KukoApiError,
+  UNAUTHORIZED_EVENT,
+  type KukoUser,
+  type LoginResponse,
+} from './api';
 import {
   clearSession,
   clearLegacyStorage,
@@ -89,17 +96,32 @@ function AppContent() {
       return;
     }
 
-    autoLogin(stored.token)
-      .then((next) => {
-        saveSession(next);
-        setSession(next);
-      })
-      .catch((error) => {
-        if (error instanceof KukoApiError && (error.status === 401 || error.status === 403)) {
-          clearRememberToken();
-        }
-      })
-      .finally(() => setBooting(false));
+    let retryTimer: number | null = null;
+    const attempt = () => {
+      autoLogin(stored.token)
+        .then((next) => {
+          saveSession(next);
+          setSession(next);
+          setBooting(false);
+        })
+        .catch((error) => {
+          if (error instanceof KukoApiError && (error.status === 401 || error.status === 403)) {
+            clearRememberToken();
+            setBooting(false);
+            return;
+          }
+          if (isTransientConnectionError(error)) {
+            // 后端云托管冷启动期间连接会失败/超时：保持启动提示，稍后自动重试直到服务器就绪。
+            retryTimer = window.setTimeout(attempt, 3000);
+            return;
+          }
+          setBooting(false);
+        });
+    };
+    attempt();
+    return () => {
+      if (retryTimer !== null) window.clearTimeout(retryTimer);
+    };
   }, [session]);
 
   const handleAuthenticated = (next: LoginResponse) => {
@@ -129,8 +151,8 @@ function AppContent() {
             <span className="app-boot-name">KUKO</span>
           </div>
           <div className="app-boot-spinner" aria-hidden="true" />
-          <p className="app-boot-title">正在自动登录…</p>
-          <p className="app-boot-subtitle">正在恢复登录状态</p>
+          <p className="app-boot-title">服务器正在启动中，请稍候…</p>
+          <p className="app-boot-subtitle">正在连接服务器，请稍后</p>
         </div>
       </div>
     );
