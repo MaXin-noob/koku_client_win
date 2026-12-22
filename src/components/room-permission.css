@@ -1,0 +1,252 @@
+/* 房间权限管理弹窗（角色 / 封禁 / 审计）。 */
+
+.rp-modal .semi-modal-content {
+  border-radius: 14px;
+}
+
+.rp-dialog-body {
+  min-height: 320px;
+  color: #1f2329;
+}
+
+.rp-tabs {
+  margin-bottom: 14px;
+}
+
+.rp-section {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.rp-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.rp-toolbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.rp-summary {
+  color: #6b7280;
+  font-size: 13px;
+}
+
+.rp-loading,
+.rp-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 180px;
+  color: #8a9099;
+  font-size: 13px;
+}
+
+.rp-error {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid #ffd8bf;
+  border-radius: 8px;
+  background: #fff7f0;
+  color: #c4520a;
+  font-size: 13px;
+}
+
+.rp-table-wrap {
+  overflow-x: auto;
+  border: 1px solid #e5e7eb;
+  border-radius: 10px;
+}
+
+.rp-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.rp-table th,
+.rp-table td {
+  padding: 9px 12px;
+  border-bottom: 1px solid #eef0f3;
+  text-align: left;
+  vertical-align: middle;
+}
+
+.rp-table th {
+  background: #f7f8fa;
+  color: #6b7280;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.rp-table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.rp-table tbody tr:hover td {
+  background: #fafbfc;
+}
+
+.rp-role-name {
+  font-weight: 600;
+}
+
+.rp-role-default {
+  margin-left: 6px;
+}
+
+.rp-perm-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.rp-perm-tag {
+  margin: 0;
+}
+
+.rp-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  white-space: nowrap;
+}
+
+.rp-user-cell {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+}
+
+.rp-user-name {
+  font-weight: 500;
+}
+
+.rp-user-id {
+  color: #9aa0a6;
+  font-size: 12px;
+}
+
+.rp-nowrap {
+  white-space: nowrap;
+}
+
+.rp-audit-detail {
+  max-width: 320px;
+  color: #6b7280;
+  font-size: 12px;
+  word-break: break-all;
+}
+
+.rp-more-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border-top: 1px solid #eef0f3;
+}
+
+.rp-more-hint {
+  color: #8a9099;
+  font-size: 12px;
+}
+
+.rp-role-editor,
+.rp-form {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.rp-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.rp-field-label {
+  font-size: 13px;
+  font-weight: 500;
+  color: #1f2329;
+}
+
+.rp-field-select {
+  width: 100%;
+}
+
+.rp-help {
+  margin: 0;
+  color: #8a9099;
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.rp-perm-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.rp-perm-option {
+  display: flex;
+  align-items: flex-start;
+  padding: 8px 10px;
+  border: 1px solid #e5e7eb;
+  border-radius: 8px;
+}
+
+.rp-perm-option-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  line-height: 1.4;
+}
+
+.rp-perm-option-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: #1f2329;
+}
+
+.rp-perm-code {
+  color: #8a9099;
+  font-size: 11px;
+}
+
+.rp-perm-option-desc {
+  color: #8a9099;
+  font-size: 12px;
+}
+
+.rp-role-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.rp-role-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.rp-role-option-name {
+  font-weight: 500;
+}
+
+.rp-role-option-meta {
+  margin-left: 8px;
+  color: #8a9099;
+  font-size: 12px;
+}
