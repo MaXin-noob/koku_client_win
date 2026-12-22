@@ -31,3 +31,6 @@ docs/screenshots/
 *.tsbuildinfo
 coverage/
 .vite/
+
+# 未跟踪的旧版安装包签名
+KUKO_0.1.9_x64-setup.exe.sig

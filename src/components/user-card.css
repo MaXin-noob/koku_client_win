@@ -79,6 +79,11 @@
   background: rgba(0, 180, 42, 0.1);
 }
 
+.uc-away {
+  color: #b26a00;
+  background: rgba(255, 152, 0, 0.14);
+}
+
 .uc-tag-badge {
   color: #6c4bf6;
   background: rgba(108, 75, 246, 0.12);

@@ -83,6 +83,7 @@ export default function AdminPage({
   const [announcementLoading, setAnnouncementLoading] = useState(true);
   const [announcementError, setAnnouncementError] = useState('');
   const [announcementSaving, setAnnouncementSaving] = useState(false);
+  const savedServerSettingsRef = useRef({ serverName: 'KUKO', announcement: '', notice: '' });
 
   const [storageItems, setStorageItems] = useState<StorageFile[]>([]);
   const [storageTotal, setStorageTotal] = useState(0);
@@ -134,6 +135,11 @@ export default function AdminPage({
       setServerName(result.serverName ?? '');
       setAnnouncement(result.announcement ?? '');
       setNotice(result.notice ?? '');
+      savedServerSettingsRef.current = {
+        serverName: result.serverName ?? '',
+        announcement: result.announcement ?? '',
+        notice: result.notice ?? '',
+      };
     } catch (error) {
       setAnnouncementError(friendlyError(error));
     } finally {
@@ -226,21 +232,68 @@ export default function AdminPage({
       return;
     }
     setAnnouncementSaving(true);
+    const previous = savedServerSettingsRef.current;
+    const succeeded: Array<'name' | 'announcement' | 'notice'> = [];
+    let rollbackFailed = false;
     try {
       const nameResult = await updateServerName(sessionToken, name);
       const savedServerName = nameResult.serverName ?? name;
+      succeeded.push('name');
       setServerName(savedServerName);
       const announcementResult = await updateServerAnnouncement(sessionToken, announcement);
       const savedAnnouncement = announcementResult.announcement ?? '';
+      succeeded.push('announcement');
       setAnnouncement(savedAnnouncement);
       const noticeResult = await updateServerNotice(sessionToken, notice);
       const savedNotice = noticeResult.notice ?? '';
+      succeeded.push('notice');
       setNotice(savedNotice);
+      savedServerSettingsRef.current = {
+        serverName: savedServerName,
+        announcement: savedAnnouncement,
+        notice: savedNotice,
+      };
       onServerNameChange?.(savedServerName);
       onAnnouncementChange?.(savedAnnouncement);
       Toast.success('服务器设置已保存');
     } catch (error) {
-      Toast.error(friendlyError(error));
+      // 三个 PATCH 串行执行，失败时按逆序尽力回滚已成功的修改，避免只改了一半。
+      if (succeeded.includes('notice')) {
+        try {
+          await updateServerNotice(sessionToken, previous.notice);
+        } catch (rollbackError) {
+          rollbackFailed = true;
+          console.error('回滚服务器公告失败：', rollbackError);
+        }
+      }
+      if (succeeded.includes('announcement')) {
+        try {
+          await updateServerAnnouncement(sessionToken, previous.announcement);
+        } catch (rollbackError) {
+          rollbackFailed = true;
+          console.error('回滚服务器介绍失败：', rollbackError);
+        }
+      }
+      if (succeeded.includes('name')) {
+        try {
+          await updateServerName(sessionToken, previous.serverName);
+        } catch (rollbackError) {
+          rollbackFailed = true;
+          console.error('回滚服务器名称失败：', rollbackError);
+        }
+      }
+      setServerName(previous.serverName);
+      setAnnouncement(previous.announcement);
+      setNotice(previous.notice);
+      onServerNameChange?.(previous.serverName);
+      onAnnouncementChange?.(previous.announcement);
+      const rollbackMessage =
+        succeeded.length === 0
+          ? '（未保存任何修改）'
+          : rollbackFailed
+            ? '（部分修改回滚失败，请刷新后确认设置）'
+            : `（已回滚 ${succeeded.length} 项已保存的修改）`;
+      Toast.error(`${friendlyError(error)}${rollbackMessage}`);
     } finally {
       setAnnouncementSaving(false);
     }
@@ -402,6 +455,10 @@ export default function AdminPage({
   };
 
   const handleToggleAdmin = async (target: KukoUser) => {
+    if (target.id === user.id) {
+      Toast.warning('不能修改自己的管理员权限');
+      return;
+    }
     const next = !target.isAdmin;
     setTogglingId(target.id);
     try {
@@ -713,6 +770,7 @@ export default function AdminPage({
                           theme={item.isAdmin ? 'borderless' : 'solid'}
                           type={item.isAdmin ? 'danger' : 'primary'}
                           loading={togglingId === item.id}
+                          disabled={item.id === user.id}
                           onClick={() => void handleToggleAdmin(item)}
                         >
                           {item.isAdmin ? '取消管理员' : '设为管理员'}

@@ -27,7 +27,7 @@ export default function SpeakingOverlay() {
   useEffect(() => {
     void getCurrentWindow()
       .setIgnoreCursorEvents(true)
-      .catch(() => {});
+      .catch((error) => console.error('设置说话浮窗鼠标穿透失败：', error));
     let disposed = false;
     let unlisten: (() => void) | undefined;
     void listen<SpeakingOverlayPayload>(SPEAKING_OVERLAY_EVENT, (event) => {
@@ -39,7 +39,7 @@ export default function SpeakingOverlay() {
         if (disposed) fn();
         else unlisten = fn;
       })
-      .catch(() => {});
+      .catch((error) => console.error('监听说话浮窗事件失败：', error));
     return () => {
       disposed = true;
       unlisten?.();

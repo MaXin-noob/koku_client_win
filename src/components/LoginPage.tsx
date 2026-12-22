@@ -3,10 +3,11 @@ import { Button, Checkbox, Input, Tabs, Toast } from '@douyinfe/semi-ui';
 import { IconAlertCircle, IconLock, IconMail } from '@douyinfe/semi-icons';
 import { openUrl } from '@tauri-apps/plugin-opener';
 import PeekGuard from './PeekGuard';
-import HumanVerification from './HumanVerification';
+import VaptchaVerification from './VaptchaVerification';
 import {
   cloudbaseLogin,
   friendlyError,
+  isVaptchaTicketError,
   pollOAuth,
   startOAuth,
   type LoginResponse,
@@ -15,6 +16,7 @@ import {
 import { signInWithCloudBase, signUpWithCloudBase, type CloudBaseSignUpHandle } from '../cloudbaseAuth';
 
 type Mode = 'login' | 'register';
+type VaptchaPurpose = 'login' | 'register-code' | 'register-submit';
 
 interface Props {
   onAuthenticated: (session: LoginResponse) => void;
@@ -160,9 +162,17 @@ export default function LoginPage({ onAuthenticated }: Props) {
 
   const [agreed, setAgreedState] = useState(() => localStorage.getItem(AGREED_KEY) === '1');
   const [hiding, setHiding] = useState(false);
-  const [verifyOpen, setVerifyOpen] = useState(false);
+  const [vaptchaOpen, setVaptchaOpen] = useState(false);
+  const [vaptchaPurpose, setVaptchaPurpose] = useState<VaptchaPurpose | null>(null);
+  const [vaptchaEmail, setVaptchaEmail] = useState('');
+  const [vaptchaSession, setVaptchaSession] = useState(0);
   const successTimerRef = useRef<number | null>(null);
   const signUpHandleRef = useRef<CloudBaseSignUpHandle | null>(null);
+  const loginPendingRef = useRef<{ accessToken: string; remember: boolean; email: string } | null>(null);
+  const loginStartedAtRef = useRef(0);
+  const registerPendingRef = useRef<{ accessToken: string; email: string } | null>(null);
+  const registerRunRef = useRef(0);
+  const regTicketRef = useRef<{ email: string; ticket: string } | null>(null);
   const [oauthPending, setOAuthPending] = useState<OAuthProvider | null>(null);
   const oauthRunRef = useRef(0);
   const oauthTimerRef = useRef<number | null>(null);
@@ -178,6 +188,7 @@ export default function LoginPage({ onAuthenticated }: Props) {
       if (successTimerRef.current !== null) window.clearTimeout(successTimerRef.current);
       if (oauthTimerRef.current !== null) window.clearTimeout(oauthTimerRef.current);
       oauthRunRef.current += 1;
+      registerRunRef.current += 1;
     },
     [],
   );
@@ -274,12 +285,19 @@ export default function LoginPage({ onAuthenticated }: Props) {
   const switchMode = (next: Mode) => {
     stopOAuthPolling();
     signUpHandleRef.current = null;
+    loginPendingRef.current = null;
+    registerPendingRef.current = null;
+    registerRunRef.current += 1;
+    regTicketRef.current = null;
+    setVaptchaOpen(false);
+    setVaptchaPurpose(null);
+    setLoginBusy(false);
+    setRegisterBusy(false);
     setMode(next);
     setLoginError(null);
     setLoginSuccess(false);
     setRegisterError(null);
     setRegisterSuccess(false);
-    setVerifyOpen(false);
   };
 
   const canLogin =
@@ -300,27 +318,69 @@ export default function LoginPage({ onAuthenticated }: Props) {
     !registerBusy &&
     !registerSuccess;
 
+  const openVaptcha = (purpose: VaptchaPurpose, email: string) => {
+    setVaptchaPurpose(purpose);
+    setVaptchaEmail(email);
+    setVaptchaSession((session) => session + 1);
+    setVaptchaOpen(true);
+  };
+
+  const closeVaptcha = () => {
+    setVaptchaOpen(false);
+    setVaptchaPurpose(null);
+  };
+
+  /** 登录：先提交 VAPTCHA 票据换取会话；票据过期/无效时保留 accessToken 与记住我选项重试。 */
+  const exchangeLoginTicket = async (ticket: string) => {
+    const pending = loginPendingRef.current;
+    if (!pending) return;
+    try {
+      const result = await cloudbaseLogin(pending.accessToken, pending.remember, ticket);
+      // 等待期间用户已取消或切换模式：丢弃结果
+      if (loginPendingRef.current !== pending) return;
+      loginPendingRef.current = null;
+      closeVaptcha();
+      setLoginSuccess(true);
+      // 从点击登录起算，整段至少 0.5 秒；网络慢时按真实耗时，不额外补偿
+      const remaining = Math.max(0, 500 - (performance.now() - loginStartedAtRef.current));
+      // 即使网络已超过 0.5 秒，也让「登录成功」提示至少露出 100ms
+      await new Promise<void>((resolve) => window.setTimeout(resolve, Math.max(remaining, 100)));
+      setLoginSuccess(false);
+      setLoginBusy(false);
+      onAuthenticated(result);
+    } catch (err) {
+      if (loginPendingRef.current !== pending) return;
+      const message = friendlyError(err);
+      if (isVaptchaTicketError(err)) {
+        // 保留 accessToken 与记住我选项：重新弹出 VAPTCHA，新 ticket 到达后自动重试
+        Toast.warning({ content: `${message}，请重新完成人机验证`, duration: 3 });
+        setVaptchaSession((session) => session + 1);
+        setVaptchaOpen(true);
+      } else {
+        loginPendingRef.current = null;
+        closeVaptcha();
+        setLoginError(message);
+        Toast.error({ content: message, duration: 3 });
+        setLoginBusy(false);
+      }
+    }
+  };
+
   const submitLogin = async () => {
     if (!canLogin) return;
     setLoginError(null);
     setLoginBusy(true);
-    const startedAt = performance.now();
+    loginStartedAtRef.current = performance.now();
     try {
       const email = loginEmail.trim();
       const accessToken = await signInWithCloudBase(email, loginPassword);
-      const result = await cloudbaseLogin(accessToken, remember);
-      setLoginSuccess(true);
-      // 从点击登录起算，整段至少 0.5 秒；网络慢时按真实耗时，不额外补偿
-      const remaining = Math.max(0, 500 - (performance.now() - startedAt));
-      // 即使网络已超过 0.5 秒，也让「登录成功」提示至少露出 100ms
-      await new Promise<void>((resolve) => window.setTimeout(resolve, Math.max(remaining, 100)));
-      setLoginSuccess(false);
-      onAuthenticated(result);
+      loginPendingRef.current = { accessToken, remember, email };
+      // 先进行人机验证，拿到 ticket 后才调用 cloudbaseLogin
+      openVaptcha('login', email);
     } catch (err) {
       const message = friendlyError(err);
       setLoginError(message);
       Toast.error({ content: message, duration: 3 });
-    } finally {
       setLoginBusy(false);
     }
   };
@@ -334,20 +394,26 @@ export default function LoginPage({ onAuthenticated }: Props) {
     return null;
   };
 
-  const openHumanVerification = () => {
+  const openSendCodeVerification = () => {
     if (!canSendCode) return;
-    setVerifyOpen(true);
+    setRegisterError(null);
+    openVaptcha('register-code', regEmail.trim());
   };
 
-  const handleSendEmailCode = async () => {
-    setVerifyOpen(false);
+  /** 注册发验证码：VAPTCHA ticket 校验通过后才调用 CloudBase 发送邮箱验证码。 */
+  const handleSendEmailCode = async (ticket: string) => {
+    const email = regEmail.trim();
+    closeVaptcha();
     if (!canSendCode) return;
+    // 保存当前 email 对应的 ticket，提交注册时用于兑换会话
+    regTicketRef.current = { email, ticket };
     setRegisterError(null);
     setCodeBusy(true);
     try {
-      const handle = await signUpWithCloudBase(regEmail.trim(), regPassword);
+      const handle = await signUpWithCloudBase(email, regPassword);
       signUpHandleRef.current = handle;
-      Toast.success({ content: `验证码已发送至 ${regEmail.trim()}`, duration: 3 });
+      registerPendingRef.current = null;
+      Toast.success({ content: `验证码已发送至 ${email}`, duration: 3 });
       setCodeCooldown(60);
     } catch (err) {
       const message = friendlyError(err);
@@ -355,6 +421,50 @@ export default function LoginPage({ onAuthenticated }: Props) {
       Toast.error({ content: message, duration: 3 });
     } finally {
       setCodeBusy(false);
+    }
+  };
+
+  /** 注册提交：用 ticket 兑换 KUKO 会话；票据过期/无效时保留 accessToken 与注册上下文重试。 */
+  const exchangeRegisterTicket = async (ticket: string) => {
+    const pending = registerPendingRef.current;
+    if (!pending) {
+      setRegisterBusy(false);
+      return;
+    }
+    const run = ++registerRunRef.current;
+    try {
+      await cloudbaseLogin(pending.accessToken, false, ticket);
+      if (run !== registerRunRef.current || registerPendingRef.current !== pending) return;
+      registerPendingRef.current = null;
+      regTicketRef.current = null;
+      signUpHandleRef.current = null;
+      closeVaptcha();
+      setRegisterBusy(false);
+      setRegisterSuccess(true);
+      successTimerRef.current = window.setTimeout(() => {
+        successTimerRef.current = null;
+        setRegisterSuccess(false);
+        setLoginEmail(regEmail.trim());
+        setLoginPassword('');
+        setRegEmailCode('');
+        setCodeCooldown(0);
+        setMode('login');
+      }, 1000);
+    } catch (err) {
+      if (run !== registerRunRef.current || registerPendingRef.current !== pending) return;
+      const message = friendlyError(err);
+      if (isVaptchaTicketError(err)) {
+        // 旧 ticket 已不可用，保留 accessToken 与注册上下文，重新弹出 VAPTCHA 后自动重试
+        regTicketRef.current = null;
+        Toast.warning({ content: `${message}，请重新完成人机验证`, duration: 3 });
+        setVaptchaSession((session) => session + 1);
+        setVaptchaOpen(true);
+      } else {
+        closeVaptcha();
+        setRegisterError(message);
+        Toast.error({ content: message, duration: 3 });
+        setRegisterBusy(false);
+      }
     }
   };
 
@@ -367,31 +477,75 @@ export default function LoginPage({ onAuthenticated }: Props) {
     }
     setRegisterError(null);
     setRegisterBusy(true);
+    const email = regEmail.trim();
     try {
       const handle = signUpHandleRef.current;
       if (!handle) {
         setRegisterError('请先点击「获取验证码」');
+        setRegisterBusy(false);
         return;
       }
-      const accessToken = await handle.verifyOtp(regEmailCode.trim());
-      await cloudbaseLogin(accessToken);
-      signUpHandleRef.current = null;
-      setRegisterSuccess(true);
-      successTimerRef.current = window.setTimeout(() => {
-        successTimerRef.current = null;
-        setRegisterSuccess(false);
-        setLoginEmail(regEmail.trim());
-        setLoginPassword('');
-        setRegEmailCode('');
-        setCodeCooldown(0);
-        setMode('login');
-      }, 1000);
+      const pending = registerPendingRef.current;
+      let accessToken: string;
+      if (pending && pending.email === email) {
+        // 验证码已兑换过 CloudBase 会话：重试时不重复校验验证码
+        accessToken = pending.accessToken;
+      } else {
+        accessToken = await handle.verifyOtp(regEmailCode.trim());
+        registerPendingRef.current = { accessToken, email };
+      }
+      const stored = regTicketRef.current;
+      if (stored && stored.email === email && stored.ticket) {
+        await exchangeRegisterTicket(stored.ticket);
+      } else {
+        // 没有可用 ticket（被清理或 email 变更）：先完成人机验证再兑换
+        openVaptcha('register-submit', email);
+      }
     } catch (err) {
       const message = friendlyError(err);
       setRegisterError(message);
       Toast.error({ content: message, duration: 3 });
-    } finally {
       setRegisterBusy(false);
+    }
+  };
+
+  const handleVaptchaVerified = (ticket: string) => {
+    if (vaptchaPurpose === 'login') {
+      void exchangeLoginTicket(ticket);
+    } else if (vaptchaPurpose === 'register-code') {
+      void handleSendEmailCode(ticket);
+    } else if (vaptchaPurpose === 'register-submit') {
+      void exchangeRegisterTicket(ticket);
+    }
+  };
+
+  const handleVaptchaCancel = () => {
+    const purpose = vaptchaPurpose;
+    closeVaptcha();
+    if (purpose === 'login') {
+      loginPendingRef.current = null;
+      setLoginBusy(false);
+      Toast.info({ content: '已取消人机验证，请重新点击登录', duration: 2 });
+    } else if (purpose === 'register-code') {
+      regTicketRef.current = null;
+      Toast.info({ content: '已取消人机验证', duration: 2 });
+    } else if (purpose === 'register-submit') {
+      registerRunRef.current += 1;
+      regTicketRef.current = null;
+      setRegisterBusy(false);
+      Toast.info({ content: '已取消人机验证，可重新点击注册', duration: 2 });
+    }
+  };
+
+  const handleRegEmailChange = (value: string) => {
+    setRegEmail(value);
+    const email = value.trim();
+    const storedEmail = regTicketRef.current?.email ?? registerPendingRef.current?.email;
+    if (storedEmail && storedEmail !== email) {
+      // 修改 email 时清理已存 ticket、验证句柄与待兑换会话
+      regTicketRef.current = null;
+      registerPendingRef.current = null;
+      signUpHandleRef.current = null;
     }
   };
 
@@ -508,7 +662,7 @@ export default function LoginPage({ onAuthenticated }: Props) {
                     prefix={<IconMail />}
                     placeholder="请输入邮箱"
                     value={regEmail}
-                    onChange={setRegEmail}
+                    onChange={handleRegEmailChange}
                     onEnterPress={(e) => {
                       if (e.nativeEvent.isComposing || e.keyCode === 229) return;
                       void submitRegister();
@@ -537,7 +691,7 @@ export default function LoginPage({ onAuthenticated }: Props) {
                       htmlType="button"
                       className="login-code-send btn-semi"
                       disabled={!canSendCode}
-                      onClick={openHumanVerification}
+                      onClick={openSendCodeVerification}
                     >
                       {codeBusy ? '发送中…' : codeCooldown > 0 ? `${codeCooldown}s 后重发` : '获取验证码'}
                     </Button>
@@ -664,10 +818,12 @@ export default function LoginPage({ onAuthenticated }: Props) {
           </div>
         </aside>
       </div>
-      <HumanVerification
-        open={verifyOpen}
-        onCancel={() => setVerifyOpen(false)}
-        onVerified={handleSendEmailCode}
+      <VaptchaVerification
+        key={vaptchaSession}
+        open={vaptchaOpen}
+        email={vaptchaEmail}
+        onCancel={handleVaptchaCancel}
+        onVerified={handleVaptchaVerified}
       />
     </div>
   );

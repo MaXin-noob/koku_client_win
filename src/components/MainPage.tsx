@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Avatar, Button, Collapse, Dropdown, Empty, List, Popover, Spin, Toast, Typography } from '@douyinfe/semi-ui';
 import {
   IconChevronDown,
@@ -26,6 +26,7 @@ import {
   listRoomMessages,
   listRoomMembers,
   listRooms,
+  logout,
   presenceWebSocketUrl,
   sendRoomMessage,
   setAway,
@@ -36,6 +37,7 @@ import {
   type RoomListItem,
   type RoomMember,
 } from '../api';
+import { clearSession, loadRememberToken } from '../sessionStore';
 import AdminPage from './AdminPage';
 import UserSettingsPage from './UserSettingsPage';
 import VolumePopover from './VolumePopover';
@@ -75,6 +77,10 @@ const CHAT_EMOJIS = [
   '🙏', '💪', '🎉', '❤️', '🔥', '✨', '✅', '❌',
   '👀', '🤝', '🍻', '🎮', '🐱', '🐶', '🌙', '☀️',
 ];
+
+const MAX_MESSAGE_LENGTH = 2000;
+const MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024;
+const IMAGE_ATTACHMENT_TYPES = new Set(['image/jpeg', 'image/png', 'image/gif', 'image/webp']);
 
 function initialOf(name: string) {
   return Array.from(name)[0]?.toUpperCase() ?? '?';
@@ -126,6 +132,16 @@ function formatMessageTime(createdAt: number) {
   return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
 }
 
+function messageDayKey(createdAt: number) {
+  const date = new Date(createdAt * 1000);
+  return `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`;
+}
+
+function formatMessageDate(createdAt: number) {
+  const date = new Date(createdAt * 1000);
+  return `${date.getFullYear()}年${date.getMonth() + 1}月${date.getDate()}日`;
+}
+
 function formatFileSize(bytes?: number): string {
   if (bytes === undefined || !Number.isFinite(bytes) || bytes < 0) return '';
   if (bytes < 1024) return `${bytes} B`;
@@ -161,9 +177,10 @@ interface MainPageProps {
   user: KukoUser;
   sessionToken: string;
   onUserChange: (user: KukoUser) => void;
+  onLogout?: () => void;
 }
 
-export default function MainPage({ user, sessionToken, onUserChange }: MainPageProps) {
+export default function MainPage({ user, sessionToken, onUserChange, onLogout }: MainPageProps) {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsScrollToVoice, setSettingsScrollToVoice] = useState(false);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
@@ -186,6 +203,7 @@ export default function MainPage({ user, sessionToken, onUserChange }: MainPageP
   const [messagesError, setMessagesError] = useState<string | null>(null);
   const [messagesHasMore, setMessagesHasMore] = useState(false);
   const [loadingEarlier, setLoadingEarlier] = useState(false);
+  const [newMessageCount, setNewMessageCount] = useState(0);
   const [composerText, setComposerText] = useState('');
   const [sendingMessage, setSendingMessage] = useState(false);
   const [emojiOpen, setEmojiOpen] = useState(false);
@@ -198,8 +216,8 @@ export default function MainPage({ user, sessionToken, onUserChange }: MainPageP
   const [outputMuted, setOutputMuted] = useState(() => readStoredFlag('kuko.outputMuted', false));
   const [memberVolumes, setMemberVolumes] = useState<Record<string, number>>(() => readMemberVolumes());
   const [voiceSettings, setVoiceSettings] = useState<VoiceSettings>(() => readVoiceSettings());
-  const [, setVoiceConnected] = useState(false);
-  const [, setVoiceError] = useState<string | null>(null);
+  const [voiceConnected, setVoiceConnected] = useState(false);
+  const [voiceError, setVoiceError] = useState<string | null>(null);
   const [voiceStats, setVoiceStats] = useState<RtcVoiceStats | null>(null);
   const [vadSpeaking, setVadSpeaking] = useState(false);
   const [pttHeld, setPttHeld] = useState(false);
@@ -207,6 +225,7 @@ export default function MainPage({ user, sessionToken, onUserChange }: MainPageP
   const voiceSessionRef = useRef<RtcVoiceSession | null>(null);
   const messagesRef = useRef<HTMLDivElement | null>(null);
   const scrollAnchorRef = useRef<'bottom' | { height: number; top: number } | null>(null);
+  const lastMessageIdRef = useRef(0);
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
   const composerComposingRef = useRef(false);
   const announcementPopupShownRef = useRef(false);
@@ -271,17 +290,34 @@ export default function MainPage({ user, sessionToken, onUserChange }: MainPageP
     window.addEventListener('beforeunload', onBeforeUnload);
     let disposed = false;
     let unlistenClose: (() => void) | undefined;
-    void getCurrentWindow()
-      .onCloseRequested(async () => {
-        await hideSpeakingOverlay();
-        const overlay = await getSpeakingOverlayWindow();
-        if (overlay) await overlay.destroy();
-      })
-      .then((unlisten) => {
-        if (disposed) unlisten();
-        else unlistenClose = unlisten;
-      })
-      .catch(() => {});
+    const isTauriRuntime = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
+    if (isTauriRuntime) {
+      void getCurrentWindow()
+        .onCloseRequested(async (event) => {
+          event.preventDefault();
+          try {
+            await hideSpeakingOverlay();
+            const overlay = await getSpeakingOverlayWindow();
+            if (overlay) await overlay.destroy();
+          } catch (error) {
+            console.error('关闭窗口前的清理失败：', error);
+          } finally {
+            try {
+              await getCurrentWindow().destroy();
+            } catch (error) {
+              console.error('销毁主窗口失败：', error);
+              Toast.error('关闭窗口失败，请重试');
+            }
+          }
+        })
+        .then((unlisten) => {
+          if (disposed) unlisten();
+          else unlistenClose = unlisten;
+        })
+        .catch((error) => {
+          console.error('注册窗口关闭事件失败：', error);
+        });
+    }
     return () => {
       disposed = true;
       unlistenClose?.();
@@ -340,7 +376,10 @@ export default function MainPage({ user, sessionToken, onUserChange }: MainPageP
       return;
     }
     const session = new RtcVoiceSession(
-      (message) => setVoiceError(message),
+      (message) => {
+        setVoiceError(message);
+        Toast.error(message);
+      },
       (stats) => setVoiceStats(stats),
     );
     voiceSessionRef.current = session;
@@ -507,8 +546,9 @@ export default function MainPage({ user, sessionToken, onUserChange }: MainPageP
       const data = await listRooms(sessionToken);
       setRooms(data.items ?? []);
       setRoomTotal(data.total ?? 0);
-    } catch {
-      // 静默刷新失败不影响当前界面
+    } catch (error) {
+      // 静默刷新失败不影响当前界面，但留日志方便排查
+      console.error('刷新频道列表失败：', error);
     }
   };
 
@@ -518,10 +558,30 @@ export default function MainPage({ user, sessionToken, onUserChange }: MainPageP
   }, [sessionToken, adminOpen]);
 
   useEffect(() => {
-    const timer = window.setInterval(() => {
+    let timer: number | null = null;
+    const startPolling = () => {
+      if (timer !== null) window.clearInterval(timer);
+      timer = window.setInterval(() => {
+        if (!document.hidden) void refreshRooms();
+      }, 15_000);
+    };
+    const handleVisibilityChange = () => {
+      if (document.hidden) {
+        if (timer !== null) {
+          window.clearInterval(timer);
+          timer = null;
+        }
+        return;
+      }
       void refreshRooms();
-    }, 15_000);
-    return () => window.clearInterval(timer);
+      startPolling();
+    };
+    if (!document.hidden) startPolling();
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => {
+      if (timer !== null) window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sessionToken]);
 
@@ -608,7 +668,9 @@ export default function MainPage({ user, sessionToken, onUserChange }: MainPageP
           }
         }
       })
-      .catch(() => {});
+      .catch((error) => {
+        console.error('读取服务器设置失败：', error);
+      });
     return () => {
       cancelled = true;
     };
@@ -659,11 +721,14 @@ export default function MainPage({ user, sessionToken, onUserChange }: MainPageP
 
   useEffect(() => {
     let cancelled = false;
+    let lastPollErrorLogAt = 0;
     setMessages([]);
     setMessagesError(null);
     setMessagesHasMore(false);
     setLoadingEarlier(false);
     setComposerText('');
+    setNewMessageCount(0);
+    lastMessageIdRef.current = 0;
 
     if (!activeRoomId) {
       setMessagesLoading(false);
@@ -674,9 +739,11 @@ export default function MainPage({ user, sessionToken, onUserChange }: MainPageP
     listRoomMessages(sessionToken, activeRoomId)
       .then((data) => {
         if (cancelled) return;
+        const items = data.items ?? [];
         scrollAnchorRef.current = 'bottom';
-        setMessages(data.items ?? []);
+        setMessages(items);
         setMessagesHasMore(Boolean(data.hasMore));
+        lastMessageIdRef.current = items.reduce((max, item) => Math.max(max, item.id), 0);
       })
       .catch((error) => {
         if (cancelled) return;
@@ -688,8 +755,59 @@ export default function MainPage({ user, sessionToken, onUserChange }: MainPageP
         if (!cancelled) setMessagesLoading(false);
       });
 
+    const pollNewMessages = () => {
+      if (cancelled || document.hidden) return;
+      void (async () => {
+        try {
+          const afterId = lastMessageIdRef.current;
+          let page = await listRoomMessages(sessionToken, activeRoomId, { limit: 100 });
+          let items = page.items ?? [];
+          let hasMore = page.hasMore;
+          const fresh: ChatMessage[] = [];
+          // 从最新一页向前补页，直到追到已见消息或没有更多，避免 4 秒内超过默认 30 条时永久漏消息。
+          for (;;) {
+            fresh.push(...items.filter((item) => item.id > afterId));
+            if (afterId === 0 || !hasMore || items.length === 0 || items[0].id <= afterId) break;
+            page = await listRoomMessages(sessionToken, activeRoomId, {
+              before: items[0].id,
+              limit: 100,
+            });
+            items = page.items ?? [];
+            hasMore = page.hasMore;
+          }
+          if (cancelled || fresh.length === 0) return;
+          fresh.sort((a, b) => a.id - b.id);
+          const node = messagesRef.current;
+          const nearBottom = !node || node.scrollHeight - node.scrollTop - node.clientHeight < 80;
+          if (nearBottom) {
+            scrollAnchorRef.current = 'bottom';
+            setNewMessageCount(0);
+          } else {
+            setNewMessageCount((count) => count + fresh.length);
+          }
+          setMessages((prev) => {
+            const seen = new Set(prev.map((item) => item.id));
+            const unique = fresh.filter((item) => !seen.has(item.id));
+            if (unique.length === 0) return prev;
+            return [...prev, ...unique];
+          });
+          lastMessageIdRef.current = Math.max(afterId, ...fresh.map((item) => item.id));
+        } catch (error) {
+          const now = Date.now();
+          if (now - lastPollErrorLogAt >= 60_000) {
+            lastPollErrorLogAt = now;
+            console.error('轮询聊天消息失败：', error);
+          }
+        }
+      })();
+    };
+    const pollTimer = window.setInterval(pollNewMessages, 4_000);
+    document.addEventListener('visibilitychange', pollNewMessages);
+
     return () => {
       cancelled = true;
+      window.clearInterval(pollTimer);
+      document.removeEventListener('visibilitychange', pollNewMessages);
     };
   }, [activeRoomId, sessionToken]);
 
@@ -730,6 +848,9 @@ export default function MainPage({ user, sessionToken, onUserChange }: MainPageP
   const handleMessagesScroll = () => {
     const node = messagesRef.current;
     if (!node) return;
+    if (newMessageCount > 0 && node.scrollHeight - node.scrollTop - node.clientHeight < 80) {
+      setNewMessageCount(0);
+    }
     if (node.scrollTop <= 5 && messagesHasMore && !loadingEarlier && !messagesLoading && messages.length > 0) {
       void loadEarlierMessages();
     }
@@ -738,11 +859,17 @@ export default function MainPage({ user, sessionToken, onUserChange }: MainPageP
   const handleSendMessage = async () => {
     const content = composerText.trim();
     if (!content || !activeRoomId || sendingMessage) return;
+    if (Array.from(content).length > MAX_MESSAGE_LENGTH) {
+      Toast.warning('消息不能超过 2000 字');
+      return;
+    }
     setSendingMessage(true);
     try {
       const data = await sendRoomMessage(sessionToken, activeRoomId, content);
       scrollAnchorRef.current = 'bottom';
       setMessages((prev) => [...prev, data.message]);
+      lastMessageIdRef.current = Math.max(lastMessageIdRef.current, data.message.id);
+      setNewMessageCount(0);
       setComposerText('');
     } catch (error) {
       Toast.error(friendlyError(error));
@@ -758,11 +885,21 @@ export default function MainPage({ user, sessionToken, onUserChange }: MainPageP
 
   const handleAttachmentChange = async (file: File | undefined, kind: 'image' | 'file') => {
     if (!file || !activeRoomId || uploadingAttachment) return;
+    if (file.size > MAX_ATTACHMENT_BYTES) {
+      Toast.error('附件不能超过 20 MiB');
+      return;
+    }
+    if (kind === 'image' && !IMAGE_ATTACHMENT_TYPES.has(file.type.toLowerCase())) {
+      Toast.error('图片仅支持 JPEG、PNG、GIF、WebP 格式');
+      return;
+    }
     setUploadingAttachment(kind);
     try {
       const data = await uploadChatAttachment(sessionToken, activeRoomId, file, kind);
       scrollAnchorRef.current = 'bottom';
       setMessages((prev) => [...prev, data.message]);
+      lastMessageIdRef.current = Math.max(lastMessageIdRef.current, data.message.id);
+      setNewMessageCount(0);
     } catch (error) {
       Toast.error(friendlyError(error));
     } finally {
@@ -884,6 +1021,16 @@ export default function MainPage({ user, sessionToken, onUserChange }: MainPageP
     );
   }
 
+  const handleLogout = async () => {
+    const rememberToken = loadRememberToken()?.token;
+    clearSession();
+    onLogout?.();
+    void logout(sessionToken, rememberToken).catch((error) => {
+      console.error('退出登录请求失败：', error);
+    });
+  };
+
+  const composerCharCount = Array.from(composerText).length;
   const displayName = user.username?.trim() || user.email?.trim() || 'KUKO 用户';
   const avatarInitial = Array.from(displayName)[0]?.toUpperCase() ?? '?';
 
@@ -899,6 +1046,16 @@ export default function MainPage({ user, sessionToken, onUserChange }: MainPageP
             <div className="mp-connection-line">
               <i className="mp-dot" aria-hidden="true" />
               <span>已连接</span>
+              {voiceConnected && (
+                <span className="mp-voice-connected" role="status">
+                  语音已连接
+                </span>
+              )}
+              {voiceError && (
+                <span className="mp-voice-error" role="alert" title={voiceError}>
+                  {voiceError}
+                </span>
+              )}
               <span className="mp-connection-latency">
                 <SignalBars />
                 {voiceStats?.latencyMs != null
@@ -952,7 +1109,15 @@ export default function MainPage({ user, sessionToken, onUserChange }: MainPageP
                         <List.Item className="mp-channel-item">
                           <div
                             className={`mp-channel${active ? ' is-active' : ''}${entering ? ' is-entering' : ''}`}
+                            role="button"
+                            tabIndex={0}
                             onDoubleClick={() => void handleEnterRoom(room)}
+                            onKeyDown={(event) => {
+                              if (event.key === 'Enter' || event.key === ' ') {
+                                event.preventDefault();
+                                void handleEnterRoom(room);
+                              }
+                            }}
                             title="双击进入频道"
                             aria-busy={entering}
                           >
@@ -1072,11 +1237,11 @@ export default function MainPage({ user, sessionToken, onUserChange }: MainPageP
                   <Dropdown.Item
                     onClick={() => {
                       setUserMenuOpen(false);
-                      if (user.isAdmin === true) setAdminOpen(true);
-                      else Toast.warning('没有权限，仅管理员可设置服务器');
+                      setSettingsScrollToVoice(false);
+                      setSettingsOpen(true);
                     }}
                   >
-                    服务器设置
+                    个人设置
                   </Dropdown.Item>
                   <Dropdown.Item
                     onClick={() => {
@@ -1087,14 +1252,24 @@ export default function MainPage({ user, sessionToken, onUserChange }: MainPageP
                   >
                     语音设置
                   </Dropdown.Item>
+                  {user.isAdmin === true && (
+                    <Dropdown.Item
+                      onClick={() => {
+                        setUserMenuOpen(false);
+                        if (user.isAdmin === true) setAdminOpen(true);
+                        else Toast.warning('没有权限，仅管理员可设置服务器');
+                      }}
+                    >
+                      服务器设置
+                    </Dropdown.Item>
+                  )}
                   <Dropdown.Item
                     onClick={() => {
                       setUserMenuOpen(false);
-                      setSettingsScrollToVoice(false);
-                      setSettingsOpen(true);
+                      void handleLogout();
                     }}
                   >
-                    个人设置
+                    退出登录
                   </Dropdown.Item>
                 </Dropdown.Menu>
               }
@@ -1225,12 +1400,20 @@ export default function MainPage({ user, sessionToken, onUserChange }: MainPageP
               ) : (
                 <>
                   {loadingEarlier && <div className="mp-messages-loading">正在加载更早的消息...</div>}
-                  <div className="mp-day-divider">
-                    <span>今天</span>
-                  </div>
-                  <div className="mp-message-list">
-                    {messages.map((message) => (
-                      <div className="mp-message" key={message.id}>
+                  <div className="mp-message-list" aria-live="polite" aria-relevant="additions">
+                    {messages.map((message, index) => {
+                      const previous = messages[index - 1];
+                      const showDate =
+                        !previous ||
+                        messageDayKey(previous.createdAt) !== messageDayKey(message.createdAt);
+                      return (
+                        <Fragment key={message.id}>
+                          {showDate && (
+                            <div className="mp-day-divider">
+                              <span>{formatMessageDate(message.createdAt)}</span>
+                            </div>
+                          )}
+                      <div className="mp-message">
                         <Avatar
                           size="small"
                           src={message.avatar?.trim() || undefined}
@@ -1293,9 +1476,24 @@ export default function MainPage({ user, sessionToken, onUserChange }: MainPageP
                           )}
                         </div>
                       </div>
-                    ))}
+                        </Fragment>
+                      );
+                    })}
                   </div>
                 </>
+              )}
+              {newMessageCount > 0 && (
+                <button
+                  type="button"
+                  className="mp-new-message-hint"
+                  onClick={() => {
+                    const node = messagesRef.current;
+                    if (node) node.scrollTop = node.scrollHeight;
+                    setNewMessageCount(0);
+                  }}
+                >
+                  有 {newMessageCount} 条新消息
+                </button>
               )}
             </div>
             <div className="mp-composer">
@@ -1306,13 +1504,19 @@ export default function MainPage({ user, sessionToken, onUserChange }: MainPageP
                   rows={1}
                   placeholder={activeRoom ? `给 #${activeRoom.name} 发消息…` : '选择频道后即可发消息'}
                   value={composerText}
-                  onChange={(event) => setComposerText(event.target.value)}
+                  onChange={(event) =>
+                    setComposerText(
+                      Array.from(event.target.value).slice(0, MAX_MESSAGE_LENGTH).join(''),
+                    )
+                  }
                   onCompositionStart={() => {
                     composerComposingRef.current = true;
                   }}
                   onCompositionEnd={(event) => {
                     composerComposingRef.current = false;
-                    setComposerText(event.currentTarget.value);
+                    setComposerText(
+                      Array.from(event.currentTarget.value).slice(0, MAX_MESSAGE_LENGTH).join(''),
+                    );
                   }}
                   onKeyDown={(event) => {
                     if (event.nativeEvent.isComposing || composerComposingRef.current || event.keyCode === 229) return;
@@ -1402,6 +1606,9 @@ export default function MainPage({ user, sessionToken, onUserChange }: MainPageP
                     }}
                   />
                   <span className="mp-composer-spacer" />
+                  <span className={`mp-composer-count${composerCharCount >= MAX_MESSAGE_LENGTH ? ' is-limit' : ''}`}>
+                    {composerCharCount} / {MAX_MESSAGE_LENGTH}
+                  </span>
                   <span className="mp-composer-hint">
                     {pttMode
                       ? pttHeld

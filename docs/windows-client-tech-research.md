@@ -17,7 +17,7 @@
 
 ## 1. 客户端要对接什么（从 kuko_server 倒推）
 
-`kuko_server` 是唯一的业务后端：Go + SQLite，Base URL `https://kuko.xinmouren.cn`，接口前缀 `/api`，JSON，时间均为 Unix 秒。
+`kuko_server` 是唯一的业务后端：Go + CloudBase PostgreSQL，Base URL `https://kuko.xinmouren.cn`，接口前缀 `/api`，JSON，时间均为 Unix 秒。
 
 主链路：
 
