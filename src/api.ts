@@ -108,6 +108,39 @@ export interface RoomMember {
   away?: boolean;
 }
 
+export interface RoomRole {
+  id: number;
+  roomId: string;
+  name: string;
+  priority: number;
+  permissions: string[];
+  isDefault: boolean;
+  memberCount?: number;
+}
+
+export interface RoomBan {
+  userId: number;
+  username?: string;
+  avatar?: string;
+  expiresAt: number | null;
+  reason: string;
+  bannedBy: number;
+  bannedByName?: string;
+  createdAt: number;
+}
+
+export interface RoomAuditLog {
+  id: number;
+  roomId: string;
+  actorId: number;
+  actorName?: string;
+  action: string;
+  targetId: number | null;
+  targetName?: string;
+  detail: unknown;
+  createdAt: number;
+}
+
 export interface ChatMessage {
   id: number;
   roomId: string;
@@ -193,6 +226,23 @@ const FRIENDLY: Record<string, string> = {
   RTC_API_ERROR: '语音服务暂时不可用，请稍后再试',
   VALIDATION_ERROR: '填写的内容不符合要求',
   FORBIDDEN: '没有权限执行该操作',
+  ROLE_NOT_FOUND: '角色不存在',
+  ROLE_NAME_TAKEN: '角色名称已存在',
+  PROTECTED_ROLE: '默认角色不可修改或删除',
+  INVALID_ROLE: '角色无效或无法分配',
+  CANNOT_KICK_SELF: '不能踢出自己',
+  CANNOT_BAN_SELF: '不能封禁自己',
+  MEMBER_NOT_FOUND: '成员不存在',
+  BAN_NOT_FOUND: '封禁记录不存在',
+  NOT_A_MEMBER: '不是该房间的成员',
+  ROOM_NOT_FOUND: '房间不存在',
+  USER_NOT_FOUND: '用户不存在',
+  NOT_FOUND: '资源不存在',
+  ALREADY_MEMBER: '已经是房间成员',
+  LAST_ADMIN: '不能移除最后一个管理员',
+  TARGET_NOT_IN_ROOM: '目标用户不在房间内',
+  RATE_LIMITED: '操作太频繁，请稍后再试',
+  ROOM_NAME_TAKEN: '房间名称已存在',
   NETWORK_ERROR: '无法连接服务器，请检查网络后重试',
 };
 
@@ -378,6 +428,167 @@ export function listRoomMembers(
   return request<{ items: RoomMember[]; total: number }>(`/api/rooms/${encodeURIComponent(roomId)}/members`, {
     headers: { Authorization: `Bearer ${sessionToken}` },
   });
+}
+
+export function listRoomRoles(
+  sessionToken: string,
+  roomId: string,
+): Promise<{ items: RoomRole[]; total?: number }> {
+  return request<{ items: RoomRole[]; total?: number }>(`/api/rooms/${encodeURIComponent(roomId)}/roles`, {
+    headers: { Authorization: `Bearer ${sessionToken}` },
+  });
+}
+
+export interface RoomRoleInput {
+  name: string;
+  priority?: number;
+  permissions?: string[];
+}
+
+export function createRoomRole(
+  sessionToken: string,
+  roomId: string,
+  input: RoomRoleInput,
+): Promise<{ role: RoomRole }> {
+  return request<{ role: RoomRole }>(`/api/rooms/${encodeURIComponent(roomId)}/roles`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${sessionToken}` },
+    body: JSON.stringify(input),
+  });
+}
+
+export function updateRoomRole(
+  sessionToken: string,
+  roomId: string,
+  roleId: number,
+  patch: Partial<RoomRoleInput>,
+): Promise<{ role: RoomRole }> {
+  return request<{ role: RoomRole }>(
+    `/api/rooms/${encodeURIComponent(roomId)}/roles/${encodeURIComponent(String(roleId))}`,
+    {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${sessionToken}` },
+      body: JSON.stringify(patch),
+    },
+  );
+}
+
+export function deleteRoomRole(sessionToken: string, roomId: string, roleId: number): Promise<void> {
+  return request<void>(
+    `/api/rooms/${encodeURIComponent(roomId)}/roles/${encodeURIComponent(String(roleId))}`,
+    { method: 'DELETE', headers: { Authorization: `Bearer ${sessionToken}` } },
+  );
+}
+
+export function setRoomMemberRoles(
+  sessionToken: string,
+  roomId: string,
+  userId: number,
+  roleIds: number[],
+): Promise<{ member: RoomMember }> {
+  return request<{ member: RoomMember }>(
+    `/api/rooms/${encodeURIComponent(roomId)}/members/${encodeURIComponent(String(userId))}/roles`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${sessionToken}` },
+      body: JSON.stringify({ roleIds }),
+    },
+  );
+}
+
+export function kickRoomMember(
+  sessionToken: string,
+  roomId: string,
+  userId: number,
+): Promise<{ ok: boolean; userId: number }> {
+  return request<{ ok: boolean; userId: number }>(
+    `/api/rooms/${encodeURIComponent(roomId)}/members/${encodeURIComponent(String(userId))}/kick`,
+    { method: 'POST', headers: { Authorization: `Bearer ${sessionToken}` } },
+  );
+}
+
+export function banRoomMember(
+  sessionToken: string,
+  roomId: string,
+  userId: number,
+  input: { seconds: number; reason?: string },
+): Promise<{ ok: boolean; ban: RoomBan }> {
+  return request<{ ok: boolean; ban: RoomBan }>(
+    `/api/rooms/${encodeURIComponent(roomId)}/members/${encodeURIComponent(String(userId))}/ban`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${sessionToken}` },
+      body: JSON.stringify(input),
+    },
+  );
+}
+
+export function unbanRoomMember(
+  sessionToken: string,
+  roomId: string,
+  userId: number,
+): Promise<{ ok: boolean; userId: number }> {
+  return request<{ ok: boolean; userId: number }>(
+    `/api/rooms/${encodeURIComponent(roomId)}/members/${encodeURIComponent(String(userId))}/unban`,
+    { method: 'POST', headers: { Authorization: `Bearer ${sessionToken}` } },
+  );
+}
+
+export function muteRoomMember(
+  sessionToken: string,
+  roomId: string,
+  userId: number,
+  input: { audio?: boolean; video?: boolean; seconds?: number },
+): Promise<{ ok: boolean; userId: number; audio?: boolean; video?: boolean; seconds?: number }> {
+  return request<{ ok: boolean; userId: number; audio?: boolean; video?: boolean; seconds?: number }>(
+    `/api/rooms/${encodeURIComponent(roomId)}/members/${encodeURIComponent(String(userId))}/mute`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${sessionToken}` },
+      body: JSON.stringify(input),
+    },
+  );
+}
+
+export function unmuteRoomMember(
+  sessionToken: string,
+  roomId: string,
+  userId: number,
+  input?: { audio?: boolean; video?: boolean },
+): Promise<{ ok: boolean; userId: number }> {
+  return request<{ ok: boolean; userId: number }>(
+    `/api/rooms/${encodeURIComponent(roomId)}/members/${encodeURIComponent(String(userId))}/unmute`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${sessionToken}` },
+      body: JSON.stringify(input ?? {}),
+    },
+  );
+}
+
+export function listRoomBans(
+  sessionToken: string,
+  roomId: string,
+): Promise<{ items: RoomBan[]; total: number }> {
+  return request<{ items: RoomBan[]; total: number }>(
+    `/api/rooms/${encodeURIComponent(roomId)}/bans`,
+    { headers: { Authorization: `Bearer ${sessionToken}` } },
+  );
+}
+
+export function listRoomAuditLogs(
+  sessionToken: string,
+  roomId: string,
+  opts?: { limit?: number; offset?: number },
+): Promise<{ items: RoomAuditLog[]; total: number; limit?: number; offset?: number }> {
+  const params = new URLSearchParams();
+  if (opts?.limit !== undefined) params.set('limit', String(opts.limit));
+  if (opts?.offset !== undefined) params.set('offset', String(opts.offset));
+  const query = params.toString();
+  return request<{ items: RoomAuditLog[]; total: number; limit?: number; offset?: number }>(
+    `/api/rooms/${encodeURIComponent(roomId)}/audit-logs${query ? `?${query}` : ''}`,
+    { headers: { Authorization: `Bearer ${sessionToken}` } },
+  );
 }
 
 export function listRoomMessages(

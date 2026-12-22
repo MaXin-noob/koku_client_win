@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Avatar, Button, Collapse, Dropdown, Empty, List, Popover, Spin, Toast, Typography } from '@douyinfe/semi-ui';
+import { Avatar, Button, Collapse, Dropdown, Empty, List, Modal, Popover, Spin, Toast, Typography } from '@douyinfe/semi-ui';
 import {
   IconChevronDown,
   IconChevronRight,
@@ -22,6 +22,7 @@ import {
   getRtcToken,
   getServerSettings,
   joinRoom,
+  kickRoomMember,
   leaveRoom,
   listRoomMessages,
   listRoomMembers,
@@ -31,6 +32,7 @@ import {
   sendRoomMessage,
   setAway,
   uploadChatAttachment,
+  unmuteRoomMember,
   pokeRoomMember,
   type ChatMessage,
   type KukoUser,
@@ -42,6 +44,11 @@ import AdminPage from './AdminPage';
 import UserSettingsPage from './UserSettingsPage';
 import VolumePopover from './VolumePopover';
 import UserCard from './UserCard';
+import RoomPermissionDialog, {
+  MemberBanDialog,
+  MemberMuteDialog,
+  MemberRoleDialog,
+} from './RoomPermissionDialog';
 import MarkdownText from './MarkdownText';
 import { RtcVoiceSession, rtcErrorMessage, type RtcVoiceGateMode, type RtcVoiceStats } from '../rtcVoice';
 import { readPokeText } from '../pokeSettings';
@@ -186,6 +193,13 @@ export default function MainPage({ user, sessionToken, onUserChange, onLogout }:
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [away, setAwayState] = useState(user.away ?? false);
   const [adminOpen, setAdminOpen] = useState(false);
+  const [permissionOpen, setPermissionOpen] = useState(false);
+  const [memberRoleTarget, setMemberRoleTarget] = useState<RoomMember | null>(null);
+  const [memberBanTarget, setMemberBanTarget] = useState<RoomMember | null>(null);
+  const [memberMuteTarget, setMemberMuteTarget] = useState<{
+    member: RoomMember;
+    kind: 'audio' | 'video';
+  } | null>(null);
   const [rooms, setRooms] = useState<RoomListItem[]>([]);
   const [roomTotal, setRoomTotal] = useState(0);
   const [roomsLoading, setRoomsLoading] = useState(true);
@@ -723,6 +737,20 @@ export default function MainPage({ user, sessionToken, onUserChange, onLogout }:
   }, [user.id, user.username, user.avatar, user.tag]);
 
   const activeRoom = rooms.find((room) => room.id === activeRoomId) ?? null;
+  const myRoomPermissions = roomMembers.find((member) => member.userId === user.id)?.permissions ?? [];
+  const canOpenRoomPermissions = user.isAdmin === true;
+  const canShowMemberActions =
+    myRoomPermissions.includes('role.manage') ||
+    myRoomPermissions.includes('voice.mute_others') ||
+    myRoomPermissions.includes('room.member.kick') ||
+    myRoomPermissions.includes('room.member.ban');
+
+  useEffect(() => {
+    setPermissionOpen(false);
+    setMemberRoleTarget(null);
+    setMemberBanTarget(null);
+    setMemberMuteTarget(null);
+  }, [activeRoomId]);
 
   useEffect(() => {
     let cancelled = false;
@@ -987,6 +1015,46 @@ export default function MainPage({ user, sessionToken, onUserChange, onLogout }:
     }
   };
 
+  const refreshRoomMembers = async () => {
+    if (!activeRoomId) return;
+    try {
+      const data = await listRoomMembers(sessionToken, activeRoomId);
+      setRoomMembers(data.items ?? []);
+    } catch (error) {
+      console.error('刷新成员列表失败：', error);
+    }
+  };
+
+  const handleKickMember = (member: RoomMember) => {
+    if (!activeRoomId) return;
+    Modal.confirm({
+      title: '踢出成员',
+      content: `确定要把 ${member.username} 踢出频道吗？`,
+      okText: '踢出',
+      cancelText: '取消',
+      onOk: async () => {
+        try {
+          await kickRoomMember(sessionToken, activeRoomId, member.userId);
+          Toast.success(`已踢出 ${member.username}`);
+          await refreshRoomMembers();
+        } catch (error) {
+          Toast.error(friendlyError(error));
+        }
+      },
+    });
+  };
+
+  const handleUnmuteMember = async (member: RoomMember) => {
+    if (!activeRoomId) return;
+    try {
+      await unmuteRoomMember(sessionToken, activeRoomId, member.userId);
+      Toast.success(`已解除 ${member.username} 的禁麦`);
+      await refreshRoomMembers();
+    } catch (error) {
+      Toast.error(friendlyError(error));
+    }
+  };
+
   if (adminOpen) {
     return (
       <AdminPage
@@ -1216,6 +1284,66 @@ export default function MainPage({ user, sessionToken, onUserChange, onLogout }:
                                           onClick={() => void handleLeaveRoom()}
                                         />
                                       )}
+                                      {member.userId !== user.id && canShowMemberActions && (
+                                        <Dropdown
+                                          trigger="click"
+                                          position="bottomRight"
+                                          render={
+                                            <Dropdown.Menu className="mp-member-action-menu">
+                                              {myRoomPermissions.includes('role.manage') && (
+                                                <Dropdown.Item onClick={() => setMemberRoleTarget(member)}>
+                                                  修改角色
+                                                </Dropdown.Item>
+                                              )}
+                                              {myRoomPermissions.includes('voice.mute_others') && (
+                                                <Dropdown.Item
+                                                  onClick={() =>
+                                                    setMemberMuteTarget({ member, kind: 'audio' })
+                                                  }
+                                                >
+                                                  禁音
+                                                </Dropdown.Item>
+                                              )}
+                                              {myRoomPermissions.includes('voice.mute_others') && (
+                                                <Dropdown.Item
+                                                  onClick={() =>
+                                                    setMemberMuteTarget({ member, kind: 'video' })
+                                                  }
+                                                >
+                                                  禁视频
+                                                </Dropdown.Item>
+                                              )}
+                                              {myRoomPermissions.includes('voice.mute_others') && (
+                                                <Dropdown.Item onClick={() => void handleUnmuteMember(member)}>
+                                                  解除禁麦
+                                                </Dropdown.Item>
+                                              )}
+                                              {myRoomPermissions.includes('room.member.kick') && (
+                                                <Dropdown.Item onClick={() => handleKickMember(member)}>
+                                                  踢出
+                                                </Dropdown.Item>
+                                              )}
+                                              {myRoomPermissions.includes('room.member.ban') && (
+                                                <Dropdown.Item onClick={() => setMemberBanTarget(member)}>
+                                                  封禁
+                                                </Dropdown.Item>
+                                              )}
+                                            </Dropdown.Menu>
+                                          }
+                                        >
+                                          <Button
+                                            className="mp-member-more"
+                                            htmlType="button"
+                                            theme="borderless"
+                                            type="tertiary"
+                                            aria-label={`${member.username} 的成员操作`}
+                                            title="成员操作"
+                                            onClick={(event) => event.stopPropagation()}
+                                          >
+                                            ⋯
+                                          </Button>
+                                        </Dropdown>
+                                      )}
                                     </div>
                                   </Popover>
                                 ))
@@ -1392,6 +1520,17 @@ export default function MainPage({ user, sessionToken, onUserChange, onLogout }:
                   {activeRoom ? '已进入频道' : '双击左侧频道进入'}
                 </div>
               </div>
+              {activeRoom && canOpenRoomPermissions && (
+                <Button
+                  className="mp-permission-entry"
+                  size="small"
+                  theme="light"
+                  type="primary"
+                  onClick={() => setPermissionOpen(true)}
+                >
+                  权限管理
+                </Button>
+              )}
             </header>
             <div className="mp-messages" ref={messagesRef} onScroll={handleMessagesScroll}>
               {messagesLoading ? (
@@ -1687,10 +1826,61 @@ export default function MainPage({ user, sessionToken, onUserChange, onLogout }:
                 {voiceStats?.lossRate != null ? `${(voiceStats.lossRate * 100).toFixed(1)}%` : '—'}
               </strong>
             </div>
+            <div className="mp-quality-row">
+              <span>语音状态</span>
+              <strong className={voiceConnected ? 'is-connected' : undefined}>
+                {voiceConnected ? '已连接' : activeRoomId ? '未连接' : '—'}
+              </strong>
+            </div>
           </section>
 
         </aside>
       </div>
+
+      {permissionOpen && activeRoomId && (
+        <RoomPermissionDialog
+          visible={permissionOpen}
+          sessionToken={sessionToken}
+          roomId={activeRoomId}
+          roomName={activeRoom?.name}
+          permissions={myRoomPermissions}
+          onClose={() => setPermissionOpen(false)}
+        />
+      )}
+
+      {memberRoleTarget && activeRoomId && (
+        <MemberRoleDialog
+          visible
+          sessionToken={sessionToken}
+          roomId={activeRoomId}
+          member={memberRoleTarget}
+          onClose={() => setMemberRoleTarget(null)}
+          onSuccess={() => void refreshRoomMembers()}
+        />
+      )}
+
+      {memberBanTarget && activeRoomId && (
+        <MemberBanDialog
+          visible
+          sessionToken={sessionToken}
+          roomId={activeRoomId}
+          member={memberBanTarget}
+          onClose={() => setMemberBanTarget(null)}
+          onSuccess={() => void refreshRoomMembers()}
+        />
+      )}
+
+      {memberMuteTarget && activeRoomId && (
+        <MemberMuteDialog
+          visible
+          sessionToken={sessionToken}
+          roomId={activeRoomId}
+          member={memberMuteTarget.member}
+          kind={memberMuteTarget.kind}
+          onClose={() => setMemberMuteTarget(null)}
+          onSuccess={() => void refreshRoomMembers()}
+        />
+      )}
 
       {announcementPopup && (
         <div className="mp-announcement-popup" role="dialog" aria-label="服务器公告">
